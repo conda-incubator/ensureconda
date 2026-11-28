@@ -182,6 +182,11 @@ def ensure(
     A bare target accepts an executable reporting any version, including a
     prerelease. When choosing a package to download, it selects a stable release.
 
+    For mamba and micromamba, try MAMBA_EXE and then CONDA_EXE. For conda
+    and conda_standalone, try CONDA_EXE. If the launchers do not satisfy
+    the current target, continue with the data directory and PATH. The conda
+    target accepts conda or conda_standalone. Other targets match one flavor.
+
     install selects when installation is attempted. Only micromamba and
     conda_standalone can be installed.
 
@@ -244,7 +249,11 @@ def _installed_candidates(
     """Flag shell overrides for the finders that do not already include them."""
     seen: Set[Path] = set()
     if flavor != "conda":
-        variables = ("CONDA_EXE",)
+        variables = (
+            ("CONDA_EXE",)
+            if flavor == "conda_standalone"
+            else ("MAMBA_EXE", "CONDA_EXE")
+        )
         for variable in variables:
             launcher = _executable_from_env(variable)
             if launcher is not None and launcher not in seen:

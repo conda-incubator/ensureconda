@@ -1,4 +1,5 @@
 import json
+import logging
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -305,6 +306,64 @@ def test_conda_target_requires_a_conda_family_override(
     assert calls == []
 
 
+@pytest.mark.parametrize("flavor", ["mamba", "micromamba"])
+def test_mamba_shell_launchers_precede_cache_and_path(
+    flavor: Flavor,
+    set_conda_exe: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preferred = executable_file(tmp_path / "shell" / f"{flavor}.cmd")
+    monkeypatch.setenv("MAMBA_EXE", str(preferred))
+    secondary = set_conda_exe(f"{flavor}.bat")
+    cached = executable_file(tmp_path / "cache" / f"{flavor}.exe")
+    on_path = executable_file(tmp_path / "bin" / f"{flavor}.exe")
+    monkeypatch.setenv("PATH", str(on_path.parent))
+    outputs = {preferred.name: "2.3", secondary.name: "2.2", cached.name: "2.1"}
+    calls = fake_version_outputs(monkeypatch, outputs)
+    targets = [f"{flavor}>=2"]
+
+    assert ensure(targets, install="never") == CondaExecutable(
+        preferred, flavor, Version("2.3")
+    )
+    assert calls == [preferred.name]
+    outputs[preferred.name] = "1.9"
+    assert ensure(targets, install="never") == CondaExecutable(
+        secondary, flavor, Version("2.2")
+    )
+    secondary.unlink()
+    assert ensure(targets, install="never") == CondaExecutable(
+        cached, flavor, Version("2.1")
+    )
+    cached.unlink()
+    assert ensure(targets, install="never") == CondaExecutable(
+        on_path, flavor, Version("2.1")
+    )
+
+
+@pytest.mark.parametrize(
+    "target, other", [("mamba", "micromamba"), ("micromamba", "mamba")]
+)
+def test_mamba_launcher_must_match_the_requested_tool(
+    target: Flavor,
+    other: Flavor,
+    set_conda_exe: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong = executable_file(tmp_path / other)
+    monkeypatch.setenv("MAMBA_EXE", str(wrong))
+    matching = set_conda_exe(target)
+    fake_version_outputs(monkeypatch, {wrong.name: "2.3", matching.name: "2.2"})
+
+    assert ensure([f"{target}>=2"], install="never") == CondaExecutable(
+        matching, target, Version("2.2")
+    )
+    assert ensure([target], install="never", probe_version=False) == CondaExecutable(
+        matching, target, None
+    )
+
+
 @pytest.mark.parametrize(
     "name, output, flavor, version",
     [
@@ -337,6 +396,20 @@ def test_other_targets_check_conda_exe_as_the_requested_tool(
     )
     assert ensureconda(no_install=True, conda=False) == (override if named else None)
     assert calls == []
+
+
+def test_shell_launchers_also_on_path_are_probed_once_per_target(
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    override = set_conda_exe("micromamba.exe")
+    monkeypatch.setenv("MAMBA_EXE", str(override))
+    monkeypatch.setenv("PATH", str(override.parent))
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
+    calls = fake_version_outputs(monkeypatch, {override.name: "1.5.8"})
+
+    assert ensure(["micromamba>=2"], install="never") is None
+    assert calls == [override.name]
 
 
 @pytest.mark.parametrize(
@@ -372,6 +445,70 @@ def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
     )
 
 
+@pytest.mark.parametrize("variable", ["MAMBA_EXE", "CONDA_EXE"])
+def test_legacy_api_and_cli_select_mamba_under_its_own_target(
+    variable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mamba = executable_file(tmp_path / "mamba")
+    monkeypatch.setenv(variable, str(mamba))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "empty"))
+    fake_version_outputs(monkeypatch, {mamba.name: "mamba 1.5.12\nconda 24.11.3"})
+
+    assert ensureconda(no_install=True, min_mamba_version=Version("1.5")) == mamba
+    runner = CliRunner()
+    args = ["--no-install", "--verbosity", "0"]
+    plain = runner.invoke(cli.ensureconda_cli, args)
+    assert plain.exit_code == 0
+    assert plain.stdout.strip() == str(mamba)
+    metadata = runner.invoke(cli.ensureconda_cli, [*args, "--json"])
+    assert metadata.exit_code == 0
+    assert (
+        json.loads(metadata.stdout)
+        == CondaExecutable(mamba, "mamba", Version("1.5.12")).to_json()
+    )
+
+
+@pytest.mark.parametrize(
+    "variable, flavor, output, version, minimum_option",
+    [
+        ("CONDA_EXE", "conda", "conda 25.1", "25.1", "--min-conda-version"),
+        ("MAMBA_EXE", "micromamba", "2.9", "2.9", "--min-mamba-version"),
+    ],
+)
+def test_cli_shows_cross_tool_launcher_checks_only_at_debug(
+    variable: str,
+    flavor: str,
+    output: str,
+    version: str,
+    minimum_option: str,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = set_conda_exe(flavor + ".exe")
+    monkeypatch.delenv("CONDA_EXE")
+    monkeypatch.setenv(variable, str(launcher))
+    monkeypatch.setattr(
+        determine_versions, "_fingerprint", lambda path: (1, 2, 3, 4, 5)
+    )
+    calls = fake_version_outputs(monkeypatch, {launcher.name: output})
+    runner = CliRunner()
+
+    normal = runner.invoke(cli.ensureconda_cli, ["--no-install"])
+    assert normal.exit_code == 0
+    assert f"Selected {flavor} {version} at {launcher}" in normal.output
+    assert "Rejected" not in normal.output
+    assert calls == [launcher.name]
+
+    debug = runner.invoke(cli.ensureconda_cli, ["--no-install", "-v", "2"])
+    assert debug.exit_code == 0
+    assert f"Rejected {launcher} ({flavor}): requires mamba" in debug.output
+
+    too_old = runner.invoke(cli.ensureconda_cli, ["--no-install", minimum_option, "99"])
+    assert too_old.exit_code == 1
+    assert f"Rejected {launcher} {version}: requires >=99" in too_old.output
+
+
 @pytest.mark.parametrize("verifiable", [True, False], ids=["verified", "unverified"])
 def test_broken_launcher_warns_once_per_resolution(
     verifiable: bool,
@@ -387,6 +524,29 @@ def test_broken_launcher_warns_once_per_resolution(
         result = CliRunner().invoke(cli.ensureconda_cli, ["--no-install"])
         assert result.exit_code == 1
         assert result.output.count(f"Skipping {launcher}:") == 1
+
+
+def test_probe_warnings_distinguish_files_and_exit_statuses(
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    conda = set_conda_exe("conda.exe")
+    mamba = executable_file(conda.with_name("mamba.exe"))
+    monkeypatch.setenv("MAMBA_EXE", str(mamba))
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
+    statuses = {mamba: iter([1, 1]), conda: iter([1, 2, 2])}
+
+    def check_output(args: List[Any], **kwargs: Any) -> bytes:
+        raise subprocess.CalledProcessError(next(statuses[args[0]]), args)
+
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+    with caplog.at_level(logging.WARNING, logger="ensureconda"):
+        assert ensure(["mamba", "micromamba", "conda"], install="never") is None
+    assert caplog.messages == [
+        f"Skipping {path}: could not determine its version (`--version` exited with status {status})"
+        for path, status in [(mamba, 1), (conda, 1), (conda, 2)]
+    ]
 
 
 def test_unrecognized_conda_exe_is_only_a_legacy_fallback(
