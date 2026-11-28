@@ -430,6 +430,17 @@ def version_satisfies(
     return match_version(version, constraint) is VersionMatch.ACCEPTED
 
 
+def _matches_target_flavor(
+    candidate: Optional[Flavor], target: Flavor, constraint: _VersionConstraint
+) -> bool:
+    if target != "conda":
+        return candidate == target
+    if candidate is None:
+        # The old API allows an unidentified wrapper subject to its minimum.
+        return not isinstance(constraint, SpecifierSet)
+    return candidate in ("conda", "conda_standalone")
+
+
 def _warn_probe_failure(
     path: Path, error: Exception, observations: Optional[_Observations]
 ) -> None:
@@ -456,12 +467,24 @@ def check_executable(
     observations: Optional[_Observations],
     probe_version: bool = True,
     rejection_level: Optional[int] = logging.INFO,
+    from_env: bool = False,
 ) -> Optional[CondaExecutable]:
+    # The conda finder can also yield a launcher with an arbitrary name.
+    named_flavor = _flavor_from_name(path) if from_env or flavor == "conda" else flavor
+    candidate_flavor = named_flavor
     version = None
     constrained = has_version_constraint(constraint)
     if constrained or probe_version:
         try:
-            version = _probe_version(path, flavor, observations)
+            if from_env or flavor == "conda":
+                output = _version_output(path, observations)
+                candidate_flavor = _flavor_from_output(output, candidate_flavor)
+                if candidate_flavor is not None and _matches_target_flavor(
+                    candidate_flavor, flavor, constraint
+                ):
+                    version = _parse_version(output, candidate_flavor)
+            else:
+                version = _probe_version(path, flavor, observations)
         except (
             subprocess.CalledProcessError,
             OSError,
@@ -480,6 +503,25 @@ def check_executable(
         recorded, verified = observations.for_bare_target(path)
         if isinstance(recorded, subprocess.CalledProcessError):
             return None
+        if isinstance(recorded, str):
+            observed = _flavor_from_output(recorded, candidate_flavor)
+            if verified or not _matches_target_flavor(observed, flavor, constraint):
+                candidate_flavor = observed
+    if not _matches_target_flavor(candidate_flavor, flavor, constraint):
+        if rejection_level is not None:
+            logger.log(
+                (
+                    logging.DEBUG
+                    if from_env and named_flavor != flavor
+                    else rejection_level
+                ),
+                "Rejected %s (%s): requires %s%s",
+                path,
+                candidate_flavor or "unknown flavor",
+                flavor,
+                requirement_text(constraint) if constrained else "",
+            )
+        return None
     match = match_version(version, constraint)
     if match is not VersionMatch.ACCEPTED:
         if rejection_level is not None:
@@ -492,4 +534,4 @@ def check_executable(
                 match.rejection_text(constraint),
             )
         return None
-    return CondaExecutable(path, flavor, version)
+    return CondaExecutable(path, candidate_flavor or flavor, version)

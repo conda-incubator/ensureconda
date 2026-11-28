@@ -51,6 +51,7 @@ from ensureconda.installer import (
 )
 from ensureconda.resolve import (
     UnsupportedPlatformError,
+    _executable_from_env,
     absolute_path,
     conda_executables,
     conda_standalone_executables,
@@ -198,12 +199,13 @@ def ensure(
     Successful installed commands with unparseable or undecodable output can
     satisfy unconstrained targets, with version=None.
 
-    With probe_version=False, probe installed candidates only when constrained,
-    and omit unconstrained result versions, even after an earlier target
-    probed the same file. Skip a file if this call still has a valid record
-    that its version probe exited unsuccessfully. Downloaded executables must
-    always run successfully. An unconstrained download can report an unreadable
-    version.
+    With probe_version=False, probe installed candidates only for constrained
+    targets. A bare target returns version=None. It uses the filename or, if
+    the file is known to be unchanged, output from an earlier probe in this
+    call. Skip a candidate whose last probe exited unsuccessfully or reported
+    an incompatible tool, unless the file is known to have changed.
+    Downloaded executables must always run successfully. An unconstrained
+    download can report an unreadable version.
     Select the newest package satisfying the constraint before downloading.
     Micromamba uses the latest redirect first, then release metadata if needed.
     A target with no matching published version permits later targets, including
@@ -234,6 +236,30 @@ def ensure(
         raise TypeError("targets must be a sequence of strings, not a single string")
     parsed = [_parse_target(target) for target in targets]
     return _ensure(parsed, install=install, probe_version=probe_version)
+
+
+def _installed_candidates(
+    paths: Iterator[Path], flavor: Flavor
+) -> Iterator[Tuple[Path, bool]]:
+    """Flag shell overrides for the finders that do not already include them."""
+    seen: Set[Path] = set()
+    if flavor != "conda":
+        variables = ("CONDA_EXE",)
+        for variable in variables:
+            launcher = _executable_from_env(variable)
+            if launcher is not None and launcher not in seen:
+                seen.add(launcher)
+                # Standalone and regular conda print the same version line.
+                if (
+                    flavor == "conda_standalone"
+                    and _flavor_from_name(launcher) != flavor
+                ):
+                    continue
+                yield launcher, True
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            yield path, False
 
 
 def _ensure(
@@ -352,7 +378,7 @@ def _ensure(
                     raise
                 logger.warning("%s; trying %s instead", error, " or ".join(remaining))
                 continue
-            candidates = iter([installed_path])
+            candidates = iter([(installed_path, False)])
         else:
             if has_version_constraint(constraint) or probe_version:
                 logger.debug(
@@ -360,8 +386,8 @@ def _ensure(
                 )
             else:
                 logger.debug("Searching for %s without probing its version", flavor)
-            candidates = finders[flavor]()
-        for path in candidates:
+            candidates = _installed_candidates(finders[flavor](), flavor)
+        for path, from_env in candidates:
             result = check_executable(
                 path,
                 flavor,
@@ -369,15 +395,18 @@ def _ensure(
                 observations=observations,
                 probe_version=probe_version,
                 rejection_level=rejection_level,
+                from_env=from_env,
             )
             if result is not None:
                 if result.version is None:
-                    logger.log(selection_level, "Selected %s at %s", flavor, path)
+                    logger.log(
+                        selection_level, "Selected %s at %s", result.flavor, path
+                    )
                 else:
                     logger.log(
                         selection_level,
                         "Selected %s %s at %s",
-                        flavor,
+                        result.flavor,
                         result.version,
                         path,
                     )

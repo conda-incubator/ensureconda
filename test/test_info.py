@@ -224,6 +224,122 @@ def test_conda_wrapper_reports_its_version_after_a_banner(
 
 
 @pytest.mark.parametrize(
+    "output, flavor, version",
+    [
+        ("mamba 1.5.12\nconda 24.11.3", "mamba", "1.5.12"),
+        (
+            "mamba shell integration enabled\nconda 24.11.3\nmamba 1.5.12",
+            "mamba",
+            "1.5.12",
+        ),
+        ("mamba shell integration enabled\nconda 24.11.3", "conda", "24.11.3"),
+    ],
+)
+def test_conda_name_with_mamba_in_its_output(
+    output: str,
+    flavor: Flavor,
+    version: str,
+    set_conda_exe: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alias = set_conda_exe("conda")
+    other = executable_file(tmp_path / "bin" / "conda.exe")
+    monkeypatch.setenv("PATH", str(other.parent))
+    calls = fake_version_outputs(
+        monkeypatch, {alias.name: output, other.name: "conda 25.1"}
+    )
+    expected = CondaExecutable(alias, flavor, Version(version))
+
+    assert identify(alias) == expected
+    assert calls == [alias.name]
+    for target, probe in [("conda", True), ("conda>=24", False)]:
+        calls.clear()
+        result = ensure([target], install="never", probe_version=probe)
+        if flavor == "mamba":
+            assert result == CondaExecutable(other, "conda", Version("25.1"))
+            assert calls == [alias.name, other.name]
+        else:
+            assert result == expected
+            assert calls == [alias.name]
+
+
+@pytest.mark.parametrize(
+    "name, output, flavor, version",
+    [
+        ("micromamba", "2.9.0", "micromamba", "2.9.0"),
+        ("mamba.exe", "2.9.0", "mamba", "2.9.0"),
+        ("mamba", "mamba 1.5.12\nconda 24.11.3", "mamba", "1.5.12"),
+        ("wrapper", "mamba 1.5.12\nconda 24.11.3", "mamba", "1.5.12"),
+        ("wrapper", "2.9.0", "micromamba", "2.9.0"),
+        ("wrapper", "conda 24.11.3", "conda", "24.11.3"),
+        ("conda-standalone", "conda 24.11.3", "conda_standalone", "24.11.3"),
+    ],
+)
+def test_conda_target_requires_a_conda_family_override(
+    name: str,
+    output: str,
+    flavor: Flavor,
+    version: str,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executable = set_conda_exe(name)
+    calls = fake_version_outputs(monkeypatch, {name: output})
+
+    info = CondaExecutable(executable, flavor, Version(version))
+    assert identify(executable) == info
+    calls.clear()
+    in_family = flavor in ("conda", "conda_standalone")
+    result = ensure(["conda"], install="never")
+    assert result == (info if in_family else None)
+    assert calls == [name]
+
+    calls.clear()
+    assert ensure(["conda"], install="never", probe_version=False) == (
+        CondaExecutable(executable, flavor, None)
+        if in_family and name != "wrapper"
+        else None
+    )
+    assert ensureconda(no_install=True) == executable
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "name, output, flavor, version",
+    [
+        ("micromamba", "2.9.0", "micromamba", "2.9.0"),
+        ("wrapper", "2.9.0", "micromamba", "2.9.0"),
+        ("mamba.exe", "2.9.0", "mamba", "2.9.0"),
+        ("conda", "mamba 1.5.12\nconda 24.11.3", "mamba", "1.5.12"),
+        ("conda-standalone", "conda 24.11.3", "conda_standalone", "24.11.3"),
+    ],
+)
+def test_other_targets_check_conda_exe_as_the_requested_tool(
+    name: str,
+    output: str,
+    flavor: Flavor,
+    version: str,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    override = set_conda_exe(name)
+    calls = fake_version_outputs(monkeypatch, {name: output})
+
+    assert ensure([f"{flavor}=={version}"], install="never") == CondaExecutable(
+        override, flavor, Version(version)
+    )
+    assert calls == [name]
+    calls.clear()
+    named = name in ("micromamba", "mamba.exe", "conda-standalone")
+    assert ensure([flavor], install="never", probe_version=False) == (
+        CondaExecutable(override, flavor, None) if named else None
+    )
+    assert ensureconda(no_install=True, conda=False) == (override if named else None)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
     "first, accepted",
     [
         (subprocess.CalledProcessError(1, "conda"), False),
@@ -271,6 +387,18 @@ def test_broken_launcher_warns_once_per_resolution(
         result = CliRunner().invoke(cli.ensureconda_cli, ["--no-install"])
         assert result.exit_code == 1
         assert result.output.count(f"Skipping {launcher}:") == 1
+
+
+def test_unrecognized_conda_exe_is_only_a_legacy_fallback(
+    set_conda_exe: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = set_conda_exe("wrapper")
+    fake_version_outputs(monkeypatch, {"wrapper": "unknown"})
+
+    assert ensure(["conda"], install="never") is None
+    assert ensure(["conda>=0"], install="never") is None
+    assert ensureconda(no_install=True) == wrapper
+    assert ensureconda(no_install=True, min_conda_version=Version("0")) == wrapper
 
 
 def test_identify_rejects_unrecognized_executables(
