@@ -12,8 +12,10 @@ import appdirs
 
 def ext_candidates(fpath: str) -> Iterator[str]:
     if is_windows:
-        exts = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep)
-        if any(ext and fpath.lower().endswith(ext.lower()) for ext in exts):
+        exts = [ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext]
+        if not exts:
+            exts = [".COM", ".EXE", ".BAT", ".CMD"]
+        if any(fpath.lower().endswith(ext.lower()) for ext in exts):
             yield fpath
             return
     else:

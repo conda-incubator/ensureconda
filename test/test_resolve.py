@@ -4,7 +4,7 @@ import sys
 import sysconfig
 from pathlib import Path
 from test.test_info import executable_file
-from typing import Optional
+from typing import List, Optional
 
 import pytest
 from packaging.version import Version
@@ -133,6 +133,26 @@ def test_unset_pathext_uses_default_extensions(
         "conda.CMD",
     ]
     assert resolve.which_no_shims("conda") == str(executable)
+
+
+@pytest.mark.parametrize(
+    "pathext, extensions",
+    [
+        ("", [".COM", ".EXE", ".BAT", ".CMD"]),
+        (";;", [".COM", ".EXE", ".BAT", ".CMD"]),
+        (";.CMD;;.EXE;", [".CMD", ".EXE"]),
+    ],
+)
+def test_empty_pathext_entries(
+    pathext: str, extensions: List[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolve, "is_windows", True)
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", pathext)
+    assert list(resolve.ext_candidates("conda")) == [
+        "conda" + ext for ext in extensions
+    ]
+    assert list(resolve.ext_candidates("conda.exe")) == ["conda.exe"]
 
 
 @pytest.mark.parametrize("location", ["data", "bin"])
