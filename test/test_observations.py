@@ -154,6 +154,71 @@ def test_unprobed_target_uses_only_a_current_failure(
     assert runs() == 1
 
 
+@pytest.mark.parametrize(
+    "name, body, accepted",
+    [
+        ("conda", "echo 'mamba 1.5.12'\necho 'conda 24.11.3'", False),
+        (
+            "conda",
+            "echo '#' >> \"$0\"\necho 'mamba 1.5.12'\necho 'conda 24.11.3'",
+            True,
+        ),
+        ("wrapper", "echo 'conda 24.11.3'", True),
+    ],
+    ids=["mamba-alias", "changed-during-probe", "conda-wrapper"],
+)
+def test_unprobed_conda_fallback_uses_current_flavor(
+    name: str,
+    body: str,
+    accepted: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runs: Callable[[], int],
+) -> None:
+    alias = stand_in(tmp_path / name, body)
+    monkeypatch.setenv("CONDA_EXE", str(alias))
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PATH", "")
+
+    result = api.ensure(["conda>=25", "conda"], install="never", probe_version=False)
+
+    assert result == (CondaExecutable(alias, "conda", None) if accepted else None)
+    assert runs() == 1
+
+
+def test_later_mamba_target_uses_observed_conda_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runs: Callable[[], int]
+) -> None:
+    alias = stand_in(tmp_path / "conda", "echo 'mamba 1.5.12'\necho 'conda 24.11.3'")
+    monkeypatch.setenv("CONDA_EXE", str(alias))
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PATH", "")
+
+    result = api.ensure(["conda>=24", "mamba"], install="never", probe_version=False)
+
+    assert result == CondaExecutable(alias, "mamba", None)
+    assert runs() == 1
+
+
+def test_unverified_alias_does_not_veto_a_different_file_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nested = tmp_path / "elsewhere" / "bin"
+    nested.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(nested, target_is_directory=True)
+    stand_in(nested.parent / "conda", "echo mamba 1.5.12")
+    conda = stand_in(tmp_path / "conda", "echo conda 25.1.0")
+    monkeypatch.setenv("CONDA_EXE", str(link / ".." / "conda"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
+
+    assert api.ensure(["mamba>=2", "conda"], install="never", probe_version=False) == (
+        CondaExecutable(conda, "conda", None)
+    )
+
+
 @pytest.mark.parametrize("probe_version", [True, False])
 def test_bare_target_accepts_prerelease_after_constrained_target(
     probe_version: bool,
