@@ -258,7 +258,7 @@ def _ensure(
             )
 
     rejection_level = logging.WARNING if install == "force" else logging.INFO
-    observations: _Observations = {}
+    observations = _Observations()
 
     # A missing download mapping need not prevent using an installed tool.
     unsupported_platform: Optional[UnsupportedPlatformError] = None

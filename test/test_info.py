@@ -223,6 +223,39 @@ def test_conda_wrapper_reports_its_version_after_a_banner(
     assert calls == [wrapper.name] * 4
 
 
+@pytest.mark.parametrize(
+    "first, accepted",
+    [
+        (subprocess.CalledProcessError(1, "conda"), False),
+        (OSError("busy"), True),
+        (b"\xff", True),
+    ],
+    ids=["nonzero-exit", "failed-to-start", "undecodable-output"],
+)
+def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
+    first: Union[Exception, bytes],
+    accepted: bool,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conda = set_conda_exe("conda.exe")
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
+    outputs = iter([first])
+
+    def check_output(*args: object, **kwargs: object) -> bytes:
+        output = next(outputs)
+        if isinstance(output, Exception):
+            raise output
+        return output
+
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+    result = ensure(["conda>=25", "conda"], install="never", probe_version=False)
+    assert result == (CondaExecutable(conda, "conda", None) if accepted else None)
+    assert ensure(["conda"], install="never", probe_version=False) == (
+        CondaExecutable(conda, "conda", None)
+    )
+
+
 def test_identify_rejects_unrecognized_executables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
