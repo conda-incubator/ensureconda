@@ -51,44 +51,85 @@ func checkExecutableMinVersion(obs *observer, executable string, minVersion pep4
 	return version, nil
 }
 
-// parseExecutableVersion follows Python's determine_*_version helpers: use the
-// first matching line, trying another prefix only when no line matched. In
-// particular, a rejected mamba v1 version must not fall back to conda's version.
-// Like Python's probes, it reports a version with base version 0, such as
-// conda's 0.0.0.dev0+placeholder, as unknown.
+// A malformed declaration is authoritative. In particular, mamba 1 must not
+// satisfy its minimum using the version of its bundled conda.
 func parseExecutableVersion(output string, prefixes ...string) (*pep440.Version, error) {
 	if !utf8.ValidString(output) {
 		return nil, errors.New("version output is not valid UTF-8")
 	}
 	// Python's strip/split also consider these four control characters whitespace.
 	isSpace := func(r rune) bool { return unicode.IsSpace(r) || r >= '\x1c' && r <= '\x1f' }
-	lines := strings.FieldsFunc(strings.TrimFunc(output, isSpace), func(r rune) bool {
-		// Line boundaries recognized by Python's str.splitlines().
+	output = strings.ReplaceAll(strings.TrimFunc(output, isSpace), "\r\n", "\n")
+	output = strings.Map(func(r rune) rune {
+		// Preserve empty lines as Python's str.splitlines() does.
 		switch r {
-		case '\n', '\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\u0085', '\u2028', '\u2029':
-			return true
+		case '\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\u0085', '\u2028', '\u2029':
+			return '\n'
 		}
-		return false
-	})
+		return r
+	}, output)
+	var lines [][]string
+	for line := range strings.SplitSeq(output, "\n") {
+		lines = append(lines, strings.FieldsFunc(line, isSpace))
+	}
 	for _, prefix := range prefixes {
-		for _, line := range lines {
-			if strings.HasPrefix(line, prefix) {
-				parts := strings.FieldsFunc(line, isSpace)
-				if len(parts) == 0 {
-					return nil, nil
-				}
-				version, err := pep440.Parse(parts[len(parts)-1])
-				if err != nil {
-					return nil, err
-				}
-				if base, err := pep440.Parse(version.BaseVersion()); err == nil && base.Equal(pep440.MustParse("0")) {
-					return nil, nil
-				}
-				return &version, nil
+		word := executableVersionWord(lines, prefix)
+		if word == "" {
+			continue
+		}
+		version, err := pep440.Parse(word)
+		if err != nil {
+			return nil, err
+		}
+		if base, err := pep440.Parse(version.BaseVersion()); err == nil && base.Equal(pep440.MustParse("0")) {
+			return nil, nil
+		}
+		return &version, nil
+	}
+	return nil, nil
+}
+
+func executableVersionWord(lines [][]string, prefix string) string {
+	name := prefix
+	if name == "" {
+		name = "micromamba"
+	}
+	var fallback string
+	for _, words := range lines {
+		if len(words) == 0 {
+			continue
+		}
+		label := words[0]
+		if label == "conda-standalone" || label == "conda_standalone" {
+			label = "conda"
+		}
+		if label == name {
+			if len(words) == 2 {
+				return words[1]
+			}
+			if fallback == "" {
+				fallback = words[len(words)-1]
 			}
 		}
 	}
-	return nil, nil
+	if name == "conda" {
+		return fallback
+	}
+	for _, words := range lines {
+		if len(words) > 2 && (words[0] == "mamba" || words[0] == "micromamba") {
+			continue
+		}
+		if len(words) == 1 {
+			if _, err := pep440.Parse(words[0]); err == nil {
+				return words[0]
+			}
+		}
+		break
+	}
+	if prefix == "" && len(lines) > 0 && len(lines[0]) > 0 {
+		return lines[0][len(lines[0])-1]
+	}
+	return fallback
 }
 
 // resolveExecutableWithVersion keeps the version that accepted the candidate,
