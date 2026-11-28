@@ -626,6 +626,112 @@ def test_legacy_api_and_cli_select_mamba_under_its_own_target(
 
 
 @pytest.mark.parametrize(
+    "name, output",
+    [("mamba", "mamba 1.5.12\nconda 24.11.3"), ("micromamba", "1.5.8")],
+)
+def test_only_conda_enabled_skips_a_known_mamba_launcher(
+    name: str,
+    output: str,
+    set_conda_exe: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_conda_exe(name)
+    calls = fake_version_outputs(monkeypatch, {name: output, "conda.exe": "conda 25.1"})
+    for minimum in (None, Version("0"), Version("4.8.2")):
+        assert (
+            ensureconda(
+                mamba=False,
+                micromamba=False,
+                conda_exe=False,
+                min_conda_version=minimum,
+                no_install=True,
+            )
+            is None
+        )
+
+    args = ["--no-install", "--no-mamba", "--no-micromamba", "--no-conda-exe"]
+    runner = CliRunner()
+    for minimum_arg in ([], ["--min-conda-version", "0"]):
+        result = runner.invoke(cli.ensureconda_cli, [*args, *minimum_arg])
+        assert result.exit_code == 1
+    assert calls == [name] * 4
+
+    conda = executable_file(tmp_path / "bin" / "conda.exe")
+    monkeypatch.setenv("PATH", str(conda.parent))
+    calls.clear()
+    result = runner.invoke(cli.ensureconda_cli, [*args, "--json", "--verbosity", "0"])
+    assert result.exit_code == 0
+    assert (
+        json.loads(result.stdout)
+        == CondaExecutable(conda, "conda", Version("25.1")).to_json()
+    )
+    assert calls == [name, conda.name]
+
+
+@pytest.mark.parametrize(
+    "name, output, flavor",
+    [
+        ("mamba", "mamba 1.5.12\nconda 24.11.3", "mamba"),
+        ("micromamba.exe", "garbage", "micromamba"),
+        ("wrapper", "mamba 1.5.12\nconda 24.11.3", "mamba"),
+        ("wrapper", "mamba garbage\nconda 24.11.3", "mamba"),
+        ("wrapper", "2.9.0", "micromamba"),
+    ],
+)
+def test_conda_constraint_skips_mamba_in_conda_exe(
+    name: str,
+    output: str,
+    flavor: Flavor,
+    set_conda_exe: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    executable = set_conda_exe(name)
+    calls = fake_version_outputs(monkeypatch, {name: output, "conda.exe": "conda 25.1"})
+
+    with caplog.at_level(logging.INFO, logger="ensureconda"):
+        assert ensure(["conda>=24"], install="never", probe_version=False) is None
+    assert caplog.record_tuples == [
+        (
+            determine_versions.__name__,
+            logging.INFO,
+            f"Rejected {executable} ({flavor}): requires conda>=24",
+        )
+    ]
+    assert calls == [name]
+
+    calls.clear()
+    assert ensure(["conda>=1"], install="never") is None
+    assert calls == [name]
+
+    calls.clear()
+    conda = executable_file(tmp_path / "cache" / "conda.exe")
+    assert ensure(["conda>=24"], install="never") == CondaExecutable(
+        conda, "conda", Version("25.1")
+    )
+    assert calls == [name, conda.name]
+
+
+def test_cli_json_reports_conda_standalone_from_conda_exe(
+    set_conda_exe: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executable = set_conda_exe("conda-standalone.exe")
+    fake_version_outputs(monkeypatch, {executable.name: "conda 25.1"})
+
+    result = CliRunner().invoke(cli.ensureconda_cli, ["--json", "--no-install"])
+
+    assert result.exit_code == 0
+    assert "Rejected" not in result.output
+    assert f"Selected conda_standalone 25.1 at {executable}" in result.output
+    assert (
+        json.loads(result.stdout.splitlines()[-1])
+        == CondaExecutable(executable, "conda_standalone", Version("25.1")).to_json()
+    )
+
+
+@pytest.mark.parametrize(
     "variable, flavor, output, version, minimum_option",
     [
         ("CONDA_EXE", "conda", "conda 25.1", "25.1", "--min-conda-version"),
