@@ -158,11 +158,48 @@ def determine_mamba_version(exe: _StrPath) -> Version:
     return _mamba_version(_version_output(exe, None))
 
 
+def _named_version(
+    output: str, name: str, *, two_fields: bool = False
+) -> Optional[str]:
+    names = (
+        ("conda", "conda-standalone", "conda_standalone")
+        if name == "conda"
+        else (name,)
+    )
+    fallback = None
+    for line in output.splitlines():
+        fields = line.split()
+        if fields and fields[0] in names:
+            if len(fields) == 2:
+                # The first version declaration counts, even if malformed.
+                return fields[1]
+            if not two_fields and fallback is None:
+                fallback = fields[-1]
+    return fallback
+
+
+def _bare_mamba_version(output: str) -> Optional[Version]:
+    for line in output.strip().splitlines():
+        fields = line.split()
+        if len(fields) > 2 and fields[0] in ("mamba", "micromamba"):
+            continue  # A shell integration banner can precede the version.
+        try:
+            return Version(line.strip())
+        except InvalidVersion:
+            break
+    return None
+
+
 def _mamba_version(output: str) -> Version:
-    for line in output.strip().splitlines(keepends=False):
-        if line.startswith("mamba"):
-            return Version(line.split()[-1])
-    # Not v1 style output, so fall back to micromamba version detection
+    declared = _named_version(output, "mamba", two_fields=True)
+    if declared is not None:
+        return Version(declared)
+    bare = _bare_mamba_version(output)
+    if bare is not None:
+        return bare
+    version = _named_version(output, "mamba")
+    if version is not None:
+        return Version(version)
     return _micromamba_version(output)
 
 
@@ -171,7 +208,13 @@ def determine_micromamba_version(exe: _StrPath) -> Version:
 
 
 def _micromamba_version(output: str) -> Version:
-    for line in output.strip().splitlines(keepends=False):
+    declared = _named_version(output, "micromamba", two_fields=True)
+    if declared is not None:
+        return Version(declared)
+    bare = _bare_mamba_version(output)
+    if bare is not None:
+        return bare
+    for line in output.strip().splitlines():
         return Version(line.split()[-1])
     return _LEGACY_UNKNOWN_VERSION
 
@@ -181,10 +224,8 @@ def determine_conda_version(exe: _StrPath) -> Version:
 
 
 def _conda_version(output: str) -> Version:
-    for line in output.strip().splitlines(keepends=False):
-        if line.startswith("conda"):
-            return Version(line.split()[-1])
-    return _LEGACY_UNKNOWN_VERSION
+    version = _named_version(output, "conda")
+    return _LEGACY_UNKNOWN_VERSION if version is None else Version(version)
 
 
 Flavor = Literal["mamba", "micromamba", "conda", "conda_standalone"]

@@ -121,12 +121,20 @@ def test_ensure_reuses_the_target_version_check(
         ("Scripts/conda.exe", "conda 26.5.2\n", "conda", "26.5.2"),
         ("condabin/conda.bat", "conda 26.5.2\n", "conda", "26.5.2"),
         ("data/conda_standalone", "conda 26.5.2\n", "conda_standalone", "26.5.2"),
+        (
+            "data/conda_standalone",
+            "conda-standalone 24.1.2\n",
+            "conda_standalone",
+            "24.1.2",
+        ),
+        ("bin/conda", "conda-wrapper 9\nconda 24.1.2\n", "conda", "24.1.2"),
         ("bin/conda-standalone", "conda 26.5.2\n", "conda_standalone", "26.5.2"),
         ("bin/conda-standalone.exe", "conda 26.5.2\n", "conda_standalone", "26.5.2"),
         # Unrecognized names fall back to the shape of the output.
         ("bin/mm", "2.9.0\n", "micromamba", "2.9.0"),
         ("bin/my-mamba", "mamba 1.5.12\nconda 24.11.3\n", "mamba", "1.5.12"),
         ("bin/my-conda", "conda 26.5.2\n", "conda", "26.5.2"),
+        ("bin/mamba", "mamba shell integration enabled\n2.9.0", "mamba", "2.9.0"),
     ],
 )
 def test_identify(
