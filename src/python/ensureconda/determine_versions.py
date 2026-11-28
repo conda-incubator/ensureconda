@@ -337,22 +337,22 @@ def _parse_version(output: str, flavor: Flavor) -> Optional[Version]:
     return version
 
 
+class _UnexpectedFlavor(ValueError):
+    def __init__(self, expected: Flavor, actual: Flavor) -> None:
+        super().__init__(f"expected {expected}, but the executable reports {actual}")
+        self.actual = actual
+
+
 def _probe_version(
     executable: _StrPath, flavor: Flavor, observations: Optional[_Observations]
 ) -> Optional[Version]:
-    parse: Callable[[str], Version]
-    if flavor == "mamba":
-        parse = _mamba_version
-    elif flavor == "micromamba":
-        parse = _micromamba_version
-    elif flavor in ("conda", "conda_standalone"):
-        parse = _conda_version
-    else:
+    if flavor not in _VERSION_PARSERS:
         raise ValueError(f"Unknown executable flavor: {flavor!r}")
-    version = parse(_version_output(executable, observations))
-    if Version(version.base_version) == _LEGACY_UNKNOWN_VERSION:
-        return None
-    return version
+    output = _version_output(executable, observations)
+    actual = _flavor_from_output(output, flavor)
+    if actual is not None and actual != flavor:
+        raise _UnexpectedFlavor(flavor, actual)
+    return _parse_version(output, flavor)
 
 
 def _requests_prerelease(constraint: SpecifierSet) -> bool:
@@ -485,6 +485,8 @@ def check_executable(
                     version = _parse_version(output, candidate_flavor)
             else:
                 version = _probe_version(path, flavor, observations)
+        except _UnexpectedFlavor as error:
+            candidate_flavor = error.actual
         except (
             subprocess.CalledProcessError,
             OSError,

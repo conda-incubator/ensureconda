@@ -306,6 +306,34 @@ def test_conda_target_requires_a_conda_family_override(
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "name, output, actual, version",
+    [
+        ("conda", "2.9.0", "micromamba", "2.9.0"),
+        ("mamba", "conda 25.1.0", "conda", "25.1.0"),
+        ("micromamba", "conda 25.1.0", "conda", "25.1.0"),
+    ],
+)
+def test_wrongly_named_launcher_can_only_satisfy_its_reported_family(
+    name: str,
+    output: str,
+    actual: Flavor,
+    version: str,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = set_conda_exe(name + ".exe")
+    fake_version_outputs(monkeypatch, {path.name: output})
+    expected = CondaExecutable(path, actual, Version(version))
+    assert ensure([actual + ">=2", name], install="never") == expected
+    assert ensure([name], install="never") is None
+
+    monkeypatch.delenv("CONDA_EXE")
+    monkeypatch.setenv("PATH", str(path.parent))
+    assert ensure([name + ">=2"], install="never") is None
+    assert ensure([name], install="never") is None
+
+
 @pytest.mark.parametrize("flavor", ["mamba", "micromamba"])
 def test_mamba_shell_launchers_precede_cache_and_path(
     flavor: Flavor,
