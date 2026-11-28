@@ -1,15 +1,16 @@
 import inspect
 import json
 import logging
+import subprocess
 from pathlib import Path
-from test.test_info import fake_version_outputs
+from test.test_info import executable_file, fake_version_outputs
 from typing import Any, Dict, Iterator, List
 
 import pytest
 from click.testing import CliRunner
 from packaging.version import Version
 
-from ensureconda import api, cli, determine_versions
+from ensureconda import api, cli, determine_versions, installer
 
 
 @pytest.mark.parametrize("verbosity", [0, 1, 2])
@@ -91,6 +92,48 @@ def test_cli_keeps_application_handlers(monkeypatch: pytest.MonkeyPatch) -> None
     finally:
         logger.removeHandler(before)
         logger.removeHandler(during)
+
+
+def test_replacing_an_executable_allows_its_warning_to_be_reported_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = executable_file(tmp_path / "bin" / "micromamba.exe")
+    other = executable_file(tmp_path / "other" / target.name)
+    relative = target.relative_to(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
+    observations = determine_versions._Observations()
+
+    def version(args: List[Any], **kwargs: Any) -> bytes:
+        if Path(args[0]).name == target.name:
+            raise subprocess.CalledProcessError(1, args)
+        return b"2.9.0"
+
+    def reject(path: Path) -> None:
+        assert (
+            determine_versions.check_executable(
+                path, "micromamba", None, observations=observations
+            )
+            is None
+        )
+
+    monkeypatch.setattr(subprocess, "check_output", version)
+    with caplog.at_level(logging.WARNING, logger="ensureconda"):
+        reject(relative)
+        reject(target)
+        reject(other)
+        validation = installer.DownloadValidation(
+            "micromamba", None, Version("2.9.0"), observations
+        )
+        with installer.new_executable(target, validation=validation) as staged:
+            staged.write(b"replacement")
+        reject(target)
+        reject(relative)
+        reject(other)
+    assert caplog.messages == [
+        f"Skipping {path}: could not determine its version (`--version` exited with status 1)"
+        for path in (relative, other, target)
+    ]
 
 
 @pytest.mark.parametrize(

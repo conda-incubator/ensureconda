@@ -13,6 +13,7 @@ from typing import (
     Dict,
     Literal,
     Optional,
+    Set,
     Tuple,
     Union,
 )
@@ -47,6 +48,7 @@ class _Observations:
     verified: Dict[Path, _Observation] = field(default_factory=dict)
     # Only a bare target may consult this evidence, and only to skip a candidate.
     unverified: Dict[Path, _ProbeResult] = field(default_factory=dict)
+    reported_failures: Dict[Path, Set[str]] = field(default_factory=dict)
 
     def probe(self, exe: _StrPath) -> _ProbeResult:
         key = _observation_key(exe)
@@ -156,6 +158,7 @@ def attach_observation(
     if observations is None:
         return
     key = _observation_key(path)
+    observations.reported_failures.pop(key or Path(path), None)
     if key is None:
         return
     # Replacement also invalidates evidence about a target without a fingerprint.
@@ -427,6 +430,24 @@ def version_satisfies(
     return match_version(version, constraint) is VersionMatch.ACCEPTED
 
 
+def _warn_probe_failure(
+    path: Path, error: Exception, observations: Optional[_Observations]
+) -> None:
+    reason = (
+        f"`--version` exited with status {error.returncode}"
+        if isinstance(error, subprocess.CalledProcessError)
+        else str(error)
+    )
+    if observations is not None:
+        reported = observations.reported_failures.setdefault(
+            _observation_key(path) or path, set()
+        )
+        if reason in reported:
+            return
+        reported.add(reason)
+    logger.warning("Skipping %s: could not determine its version (%s)", path, reason)
+
+
 def check_executable(
     path: Path,
     flavor: Flavor,
@@ -452,17 +473,8 @@ def check_executable(
             if constrained or isinstance(
                 error, (subprocess.CalledProcessError, OSError)
             ):
-                reason = (
-                    f"`--version` exited with status {error.returncode}"
-                    if isinstance(error, subprocess.CalledProcessError)
-                    else str(error)
-                )
                 if rejection_level is not None:
-                    logger.warning(
-                        "Skipping %s: could not determine its version (%s)",
-                        path,
-                        reason,
-                    )
+                    _warn_probe_failure(path, error, observations)
                 return None
     elif observations is not None:
         recorded, verified = observations.for_bare_target(path)

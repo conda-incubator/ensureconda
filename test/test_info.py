@@ -256,6 +256,23 @@ def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
     )
 
 
+@pytest.mark.parametrize("verifiable", [True, False], ids=["verified", "unverified"])
+def test_broken_launcher_warns_once_per_resolution(
+    verifiable: bool,
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = set_conda_exe("wrapper.exe")
+    fingerprint = (1, 2, 3, 4, 5) if verifiable else None
+    monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: fingerprint)
+    fake_version_outputs(monkeypatch, {})
+
+    for _ in range(2):
+        result = CliRunner().invoke(cli.ensureconda_cli, ["--no-install"])
+        assert result.exit_code == 1
+        assert result.output.count(f"Skipping {launcher}:") == 1
+
+
 def test_identify_rejects_unrecognized_executables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
