@@ -255,6 +255,57 @@ class CondaExecutable:
         }
 
 
+def _flavor_from_name(executable: _StrPath) -> Optional[Flavor]:
+    name = Path(executable).name.lower()
+    for suffix in (".exe", ".bat", ".cmd"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+    flavors: Dict[str, Flavor] = {
+        "mamba": "mamba",
+        "micromamba": "micromamba",
+        "conda": "conda",
+        "conda_standalone": "conda_standalone",
+        "conda-standalone": "conda_standalone",
+    }
+    return flavors.get(name)
+
+
+def _flavor_from_output(
+    output: str, named_flavor: Optional[Flavor]
+) -> Optional[Flavor]:
+    # Mamba 1 also prints its bundled conda version. Its own declaration wins.
+    if _named_version(output, "mamba", two_fields=True) is not None:
+        return "mamba"
+    if _named_version(output, "conda", two_fields=True) is not None:
+        return "conda_standalone" if named_flavor == "conda_standalone" else "conda"
+    if _named_version(output, "micromamba", two_fields=True) is not None:
+        return "micromamba"
+    if _bare_mamba_version(output) is not None:
+        return "mamba" if named_flavor == "mamba" else "micromamba"
+    if named_flavor is not None:
+        return named_flavor
+    if _named_version(output, "conda") is not None:
+        return "conda"
+    if _named_version(output, "mamba") is not None:
+        return "mamba"
+    return None
+
+
+_VERSION_PARSERS: Dict[Flavor, Callable[[str], Version]] = {
+    "mamba": _mamba_version,
+    "micromamba": _micromamba_version,
+    "conda": _conda_version,
+    "conda_standalone": _conda_version,
+}
+
+
+def _parse_version(output: str, flavor: Flavor) -> Optional[Version]:
+    version = _VERSION_PARSERS[flavor](output)
+    if Version(version.base_version) == _LEGACY_UNKNOWN_VERSION:
+        return None
+    return version
+
+
 def _probe_version(
     executable: _StrPath, flavor: Flavor, observations: Optional[_Observations]
 ) -> Optional[Version]:
