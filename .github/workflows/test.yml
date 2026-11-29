@@ -89,6 +89,23 @@ jobs:
           coverage combine --append
           coverage report -m
 
+      - name: Exercise installation and observation tests from outside the checkout
+        if: runner.os == 'Linux' && matrix.pixi-env == 'test-py38'
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p caller-bin
+          printf '#!/bin/sh\necho 2.9.0\n' > caller-bin/micromamba
+          printf '#!/bin/sh\necho conda 25.1.0\n' > caller-bin/conda
+          cp caller-bin/conda caller-bin/conda_standalone
+          chmod +x caller-bin/{conda,conda_standalone,micromamba}
+          export ENSURECONDA_DATA_DIR="$PWD/caller-bin"
+          export ENSURECONDA_CONDA_STANDALONE_CHANNEL=caller.invalid
+          export PATH="./caller-bin:$ENSURECONDA_DATA_DIR/:$PATH"
+          tests="$GITHUB_WORKSPACE/test"
+          python -m pytest "$tests/test_observations.py" \
+            "$tests/test_python_library.py::test_locally_install" \
+            "$tests/test_python_library.py::test_concurrent_access"
+
       - name: Check Go locking against Python 3.8's filelock on Windows
         if: runner.os == 'Windows' && matrix.pixi-env == 'test-py38'
         env:
