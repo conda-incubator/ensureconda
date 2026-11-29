@@ -416,9 +416,10 @@ def test_nothing_is_reused_on_windows(
     tmp_path: Path, runs: Callable[[], int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     micromamba = stand_in(tmp_path / "micromamba", "echo 2.9.0")
-    monkeypatch.setattr(os, "name", "nt")
     observations = _Observations()
 
-    for _ in range(2):
-        _probe_version(micromamba, "micromamba", observations)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "name", "nt")
+        for _ in range(2):
+            _probe_version(micromamba, "micromamba", observations)
     assert runs() == 2
