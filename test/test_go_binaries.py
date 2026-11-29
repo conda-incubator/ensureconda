@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -396,6 +397,40 @@ def test_symlink_followed_by_parent_163(
         python, tmp_path, env, (tmp_path / parent / "conda", "20.1.0"), [deep]
     )
     check_conda_discovery(go, tmp_path, env, (local, "25.1.0"), [local])
+
+
+def build_native_conda(exe: pathlib.Path) -> None:
+    compiler = shutil.which("go")
+    if compiler is None:
+        pytest.fail("Go is required to build conda.exe for the Windows PATH test")
+    env = os.environ.copy()
+    for name in ("GOOS", "GOARCH", "GOFLAGS"):
+        env.pop(name, None)
+    env["GOENV"] = "off"
+    source = pathlib.Path(__file__).parent / "testdata" / "condaversion.go"
+    subprocess.run(
+        [compiler, "build", "-o", str(exe), str(source)], env=env, check=True
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows uses PATHEXT")
+def test_path_and_pathext_order(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    root = tmp_path / "café"
+    batch = write_version_launcher(root / "condabin" / "conda", "conda 21.1.0")
+    exe = root / "Scripts" / "conda.exe"
+    exe.parent.mkdir()
+    build_native_conda(exe)
+    env = {
+        **isolated_env,
+        "PATH": os.pathsep.join([str(batch.parent), str(exe.parent)]),
+    }
+    python, go = discovery_commands
+    check_conda_discovery(python, tmp_path, env, (exe, "25.1.0"), [exe])
+    check_conda_discovery(go, tmp_path, env, (batch, "21.1.0"), [batch])
 
 
 @pytest.mark.parametrize("flavor", ["micromamba", "conda_standalone"])
