@@ -329,6 +329,75 @@ def test_install_and_force_refresh(
         assert absent.stdout == ""
 
 
+@pytest.mark.parametrize(
+    "cache_version", ["25.1.0", "4.0.0"], ids=["accepted", "rejected"]
+)
+def test_cache_before_path(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+    cache_version: str,
+) -> None:
+    data = pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"])
+    cached = write_version_launcher(data / "conda", f"conda {cache_version}")
+    on_path = write_version_launcher(tmp_path / "bin" / "conda", "conda 24.1.0")
+    env = {**isolated_env, "PATH": str(on_path.parent)}
+    if cache_version == "4.0.0":
+        expected, probes = (on_path, "24.1.0"), [cached, on_path]
+    else:
+        expected, probes = (cached, cache_version), [cached]
+    for command in discovery_commands:
+        check_conda_discovery(command, tmp_path, env, expected, probes)
+
+
+def test_relative_path_directories(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    first = write_version_launcher(tmp_path / "first" / "conda", "conda 21.1.0")
+    write_version_launcher(tmp_path / "second" / "conda", "conda 25.1.0")
+    write_version_launcher(tmp_path / "conda", "conda 26.1.0")
+    env = {**isolated_env, "PATH": os.pathsep.join(["first", "second"])}
+    for command in discovery_commands:
+        check_conda_discovery(command, tmp_path, env, (first, "21.1.0"), [first])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="#161 is POSIX suffix lookup")
+def test_posix_exe_suffix_161(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    exe = write_version_launcher(tmp_path / "bin" / "conda.exe", "conda 22.1.0")
+    env = {**isolated_env, "PATH": str(exe.parent)}
+    python, go = discovery_commands
+    check_conda_discovery(python, tmp_path, env, (exe, "22.1.0"), [exe])
+    check_conda_discovery(go, tmp_path, env, None, [])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="#163 uses POSIX symlink traversal")
+@pytest.mark.parametrize("source", ["PATH", "ENSURECONDA_DATA_DIR"])
+def test_symlink_followed_by_parent_163(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+    source: str,
+) -> None:
+    inner = tmp_path / "deep" / "inner"
+    inner.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(inner, target_is_directory=True)
+    deep = write_version_launcher(inner.parent / "conda", "conda 20.1.0")
+    local = write_version_launcher(tmp_path / "conda", "conda 25.1.0")
+    parent = pathlib.Path("link") / ".."
+    env = {**isolated_env, "PATH": "", source: str(parent)}
+    python, go = discovery_commands
+    check_conda_discovery(
+        python, tmp_path, env, (tmp_path / parent / "conda", "20.1.0"), [deep]
+    )
+    check_conda_discovery(go, tmp_path, env, (local, "25.1.0"), [local])
+
+
 @pytest.mark.parametrize("flavor", ["micromamba", "conda_standalone"])
 @pytest.mark.parametrize("as_json", [False, True], ids=["plain", "json"])
 def test_default_flags(
