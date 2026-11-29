@@ -163,6 +163,23 @@ func TestFindExecutable(t *testing.T) {
 	}
 }
 
+func TestResolveExecutableIgnoresCondaExe(t *testing.T) {
+	t.Setenv("PATH", "")
+	t.Setenv("PATHEXT", ".EXE")
+	name := "conda"
+	if runtime.GOOS == "windows" {
+		name += ".EXE"
+	}
+	override := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(override, nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONDA_EXE", override)
+	if got, err := ResolveExecutable("conda", t.TempDir(), acceptAny); err == nil {
+		t.Fatalf("ResolveExecutable found %q outside the data directory and PATH", got)
+	}
+}
+
 func TestResolveExecutableDataDirectoryWithPathSeparator(t *testing.T) {
 	t.Setenv("PATHEXT", ".EXE")
 	dir := filepath.Join(t.TempDir(), "with"+string(os.PathListSeparator)+"separator")

@@ -90,7 +90,7 @@ def check_conda_discovery(
     env: Dict[str, str],
     expected: Optional[Tuple[pathlib.Path, str]],
     probes: List[pathlib.Path],
-) -> None:
+) -> str:
     log = cwd / "probes"
     log.write_text("")
     run = subprocess.run(
@@ -119,6 +119,87 @@ def check_conda_discovery(
     assert [pathlib.Path(line).resolve() for line in observed] == [
         path.resolve() for path in probes
     ]
+    return stderr
+
+
+@pytest.mark.parametrize(
+    "spelling", ["absolute", "dot-relative", "bare", "bare-with-suffix"]
+)
+def test_conda_exe_precedes_ordinary_discovery(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+    spelling: str,
+) -> None:
+    here = write_version_launcher(tmp_path / "micromamba", "conda 25.1.0")
+    on_path = write_version_launcher(tmp_path / "bin" / "micromamba", "conda 21.1.0")
+    write_version_launcher(
+        pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"]) / "conda", "conda 24.1.0"
+    )
+    shim = write_version_launcher(
+        tmp_path / ".pyenv" / "shims" / "micromamba", "conda 26.1.0"
+    )
+    if spelling == "absolute":
+        override, selected, version = str(here), here, "25.1.0"
+    elif spelling == "dot-relative":
+        override, selected, version = "." + os.sep + here.name, here, "25.1.0"
+    else:
+        if spelling == "bare-with-suffix" and sys.platform != "win32":
+            pytest.skip("bare Windows executable extension")
+        override = "micromamba" if spelling == "bare" else on_path.name
+        selected, version = on_path, "21.1.0"
+    env = {
+        **isolated_env,
+        "PATH": os.pathsep.join([str(shim.parent), str(on_path.parent)]),
+        "CONDA_EXE": override,
+    }
+    for command in discovery_commands:
+        check_conda_discovery(command, tmp_path, env, (selected, version), [selected])
+
+
+def test_rejected_conda_exe_falls_back_to_cache(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    first = write_version_launcher(tmp_path / "first" / "micromamba", "2.9.0")
+    second = write_version_launcher(tmp_path / "second" / "micromamba", "conda 25.1.0")
+    cached = write_version_launcher(
+        pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"]) / "conda", "conda 24.1.0"
+    )
+    env = {
+        **isolated_env,
+        "PATH": os.pathsep.join([str(first.parent), str(second.parent)]),
+        "CONDA_EXE": "micromamba",
+    }
+    for command in discovery_commands:
+        check_conda_discovery(
+            command, tmp_path, env, (cached, "24.1.0"), [first, cached]
+        )
+
+
+@pytest.mark.parametrize("override", ["absolute", "bare"])
+def test_rejected_conda_exe_is_checked_once(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+    override: str,
+) -> None:
+    data = pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"])
+    old = write_version_launcher(data / "conda", "conda 4.8.1")
+    expected: Optional[Tuple[pathlib.Path, str]]
+    if override == "absolute":
+        # Windows discovery uses the spelling in PATHEXT.
+        value = str(old.with_suffix(".bat") if sys.platform == "win32" else old)
+        good = write_version_launcher(tmp_path / "bin" / "conda", "conda 25.1.0")
+        env = {**isolated_env, "CONDA_EXE": value, "PATH": str(good.parent)}
+        expected, probes = (good, "25.1.0"), [old, good]
+    else:
+        env = {**isolated_env, "CONDA_EXE": "conda", "PATH": str(data)}
+        expected, probes = None, [old]
+    for command in discovery_commands:
+        stderr = check_conda_discovery(command, tmp_path, env, expected, probes)
+        assert stderr.count("4.8.1: requires >=4.8.2") == 1, stderr
 
 
 @pytest.mark.parametrize(
@@ -451,14 +532,17 @@ def test_default_directory_matches_python(
         assert python_result.stdout == result.stdout + b"\n"
 
 
+@pytest.mark.parametrize("override", [False, True], ids=["cache", "CONDA_EXE"])
 def test_mamba1_reports_its_bundled_conda_version(
     discovery_commands: List[List[str]],
     isolated_env: Dict[str, str],
     tmp_path: pathlib.Path,
+    override: bool,
 ) -> None:
     data = pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"])
-    launcher = write_version_launcher(data / "conda", "mamba 1.5.12\nconda 24.11.3")
-    env = {**isolated_env, "PATH": "", "CONDA_EXE": ""}
+    path = tmp_path / "mamba" if override else data / "conda"
+    launcher = write_version_launcher(path, "mamba 1.5.12\nconda 24.11.3")
+    env = {**isolated_env, "PATH": "", "CONDA_EXE": str(launcher) if override else ""}
     python, go = discovery_commands
     check_conda_discovery(python, tmp_path, env, None, [launcher])
     check_conda_discovery(go, tmp_path, env, (launcher, "24.11.3"), [launcher])
