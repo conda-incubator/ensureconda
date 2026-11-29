@@ -135,6 +135,23 @@ def test_unset_pathext_uses_default_extensions(
     assert resolve.which_no_shims("conda") == str(executable)
 
 
+def test_trailing_pathext_separator_ignores_extensionless_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolve, "is_windows", True)
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "data"))
+    executable_file(tmp_path / "conda")
+    assert resolve.which_no_shims("conda") is None
+    assert list(resolve.resolve_executable("conda")) == []
+
+    executable = executable_file(tmp_path / "conda.EXE")
+    assert resolve.which_no_shims("conda") == str(executable)
+    assert list(resolve.resolve_executable("conda")) == [executable]
+
+
 @pytest.mark.parametrize(
     "pathext, extensions",
     [
