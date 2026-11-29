@@ -178,6 +178,9 @@ func executableCandidates(path string, goos string, pathExt string) []string {
 	var candidates []string
 	for _, ext := range strings.Split(pathExt, ";") {
 		if ext != "" {
+			if strings.EqualFold(filepath.Ext(path), ext) {
+				return []string{path}
+			}
 			candidates = append(candidates, path+ext)
 		}
 	}
