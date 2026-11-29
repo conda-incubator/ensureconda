@@ -1,12 +1,13 @@
 import json
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import time
 from contextlib import ExitStack
 from test.helpers import run_container_test
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import docker.client
 import docker.models.images
@@ -42,6 +43,82 @@ def isolated_env(tmp_path: pathlib.Path) -> Dict[str, str]:
         "ENSURECONDA_DATA_DIR": str(tmp_path / "ensure-conda"),
         "XDG_DATA_HOME": str(tmp_path / "ignored-xdg"),
     }
+
+
+@pytest.fixture()
+def discovery_commands(golang_exe: Optional[str]) -> List[List[str]]:
+    if golang_exe is None:
+        pytest.skip("environment variable not set")
+    return [[sys.executable, "-m", "ensureconda"], [golang_exe]]
+
+
+def write_version_launcher(path: pathlib.Path, output: str) -> pathlib.Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        path = path.with_name(path.name + ".BAT")
+        # Stream literal UTF-8 bytes under cmd's current console code page.
+        path.with_suffix(".BAT.path").write_bytes(f"{path}\n".encode("utf-8"))
+        path.with_suffix(".BAT.out").write_bytes(f"{output}\n".encode("utf-8"))
+        script = (
+            '@echo off\nif not "%*"=="--version" exit /b 1\n'
+            'type "%~f0.path" >>probes\n'
+            'type "%~f0.out"\n'
+        )
+    else:
+        script = '#!/bin/sh\n[ "$*" = --version ] || exit 1\n'
+        script += "printf '%s\\n' \"$0\" >>probes\n"
+        script += f"printf '%s\\n' {shlex.quote(output)}\n"
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_version_launcher_preserves_output(tmp_path: pathlib.Path) -> None:
+    output = "user's build (100% ready) & preview | v2 <alpha> ^ %PATH%\n\nconda 25.1.0"
+    launcher = write_version_launcher(tmp_path / "café" / "conda", output)
+    actual = subprocess.check_output(
+        [str(launcher), "--version"], cwd=tmp_path, env={**os.environ, "PATH": ""}
+    )
+    assert actual.decode("utf-8").splitlines() == output.splitlines()
+    record = (tmp_path / "probes").read_text(encoding="utf-8").splitlines()
+    assert [pathlib.Path(line) for line in record] == [launcher]
+
+
+def check_conda_discovery(
+    command: List[str],
+    cwd: pathlib.Path,
+    env: Dict[str, str],
+    expected: Optional[Tuple[pathlib.Path, str]],
+    probes: List[pathlib.Path],
+) -> None:
+    log = cwd / "probes"
+    log.write_text("")
+    run = subprocess.run(
+        [
+            *command,
+            "--no-install",
+            "--no-mamba",
+            "--no-micromamba",
+            "--no-conda-exe",
+            "--json",
+        ],
+        cwd=cwd,
+        env={**env, "PATHEXT": ".EXE;.BAT", "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+    )
+    stderr = run.stderr.decode("utf-8")
+    if expected is None:
+        assert run.returncode == 1, stderr
+        assert run.stdout == b""
+    else:
+        assert run.returncode == 0, stderr
+        result = json.loads(run.stdout)
+        assert result["flavor"] == "conda"
+        assert (pathlib.Path(result["path"]), result["version"]) == expected
+    observed = log.read_text(encoding="utf-8").splitlines()
+    assert [pathlib.Path(line).resolve() for line in observed] == [
+        path.resolve() for path in probes
+    ]
 
 
 @pytest.mark.parametrize(
@@ -372,6 +449,19 @@ def test_default_directory_matches_python(
             assert json.loads(result.stdout) == json.loads(python_result.stdout)
     else:
         assert python_result.stdout == result.stdout + b"\n"
+
+
+def test_mamba1_reports_its_bundled_conda_version(
+    discovery_commands: List[List[str]],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    data = pathlib.Path(isolated_env["ENSURECONDA_DATA_DIR"])
+    launcher = write_version_launcher(data / "conda", "mamba 1.5.12\nconda 24.11.3")
+    env = {**isolated_env, "PATH": "", "CONDA_EXE": ""}
+    python, go = discovery_commands
+    check_conda_discovery(python, tmp_path, env, None, [launcher])
+    check_conda_discovery(go, tmp_path, env, (launcher, "24.11.3"), [launcher])
 
 
 def wait_for_lock(
