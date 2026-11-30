@@ -23,6 +23,19 @@ from ensureconda import determine_versions, installer
 from ensureconda.resolve import UnsupportedPlatformError
 
 
+def test_cached_standalone_ignores_download_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", "bad/channel")
+    target = tmp_path / f"conda_standalone{installer.exe_suffix()}"
+    target.touch()
+    target.chmod(0o755)
+    assert installer.install_conda_exe(probe_version=False) == target
+    with pytest.raises(ValueError, match="Invalid channel name"):
+        installer.install_conda_exe(force=True)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now_sec = 0.0

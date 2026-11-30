@@ -137,11 +137,6 @@ func installCondaStandalone(obs *observer, forceInstall bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	channel, err := getChannelName()
-	if err != nil {
-		return "", err
-	}
-
 	target, unlock, err := lockInstall("conda_standalone", "conda_exe_install.lock")
 	if err != nil {
 		return "", err
@@ -151,6 +146,10 @@ func installCondaStandalone(obs *observer, forceInstall bool) (string, error) {
 		if version, _ := checkExecutableMinVersion(obs, target, pep440.MustParse(DefaultMinCondaVersion), log.DebugLevel, "conda"); version != nil {
 			return target, nil
 		}
+	}
+	channel, err := getChannelName()
+	if err != nil {
+		return "", err
 	}
 	return downloadCondaStandalone(obs, channel, subdir, target)
 }
