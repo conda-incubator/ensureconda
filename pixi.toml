@@ -25,27 +25,35 @@ coverage = "*"
 docker-py = "*"
 flake8 = "*"
 isort = "*"
-mypy = "*"
 pip = "*"
 prek = "*"
 pytest = "*"
 python-build = "*"
+types-appdirs = "*"
 types-requests = "*"
 go = { version = "*", build = "nocgo_*" }
 
+[feature.mypy.dependencies]
+mypy = ">=1.14"
+types-docker = "*"
+
 [feature.py38.dependencies]
 python = "3.8.*"
+
+[feature.py38.pypi-dependencies]
+# PyPI provides Python 3.8 builds of mypy 1.14+ and types-docker.
+mypy = ">=1.14"
+types-docker = "*"
 
 [feature.py315.dependencies]
 python = "3.15.*"
 
 [environments]
 # Redefine the default environment to include all categories.
-default = ["dev"]
+default = ["dev", "mypy"]
 # Define a minimal environment with only the default feature.
 minimal = []
-# Create an environment for each feature.
-dev = ["dev"]
+dev = ["dev", "mypy"]
 
 test-py38 = ["dev", "py38"]
-test-py315 = ["dev", "py315"]
+test-py315 = ["dev", "mypy", "py315"]
