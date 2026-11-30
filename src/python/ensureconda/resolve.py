@@ -48,11 +48,18 @@ def which_no_shims(executable: str) -> Optional[str]:
     These executables will exist but may fail on use due to not being in the right
     pyenv execution environment.
     """
+    return next(_path_matches(executable), None)
+
+
+def _path_matches(executable: str) -> Iterator[str]:
     if os.path.dirname(executable):
-        return shutil.which(executable)
+        match = shutil.which(executable)
+        if match is not None:
+            yield match
+        return
     search_path = os.environ.get("PATH")
     if not search_path:
-        return None
+        return
     names = tuple(ext_candidates(executable)) if is_windows else (executable,)
     for directory in search_path.split(os.pathsep):
         if os.path.join(".pyenv", "shims") in directory:
@@ -60,8 +67,7 @@ def which_no_shims(executable: str) -> Optional[str]:
         for name in names:
             path = absolute_path(Path(directory) / name)
             if is_exe(path):
-                return str(path)
-    return None
+                yield str(path)
 
 
 def site_path() -> pathlib.Path:
@@ -78,9 +84,7 @@ def resolve_executable(exe_name: str) -> Iterator[Path]:
         if is_exe(prefixed_exe):
             yield prefixed_exe
 
-        # which based exe
-        exe = which_no_shims(candidate)
-        if exe:
+        for exe in _path_matches(candidate):
             exe_path = pathlib.Path(exe)
             if is_exe(exe_path):
                 yield exe_path

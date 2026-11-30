@@ -521,6 +521,54 @@ def test_reports_nothing_found(
     assert "Could not find compatible executable" in result.stderr
 
 
+def test_clis_probe_later_conda_on_path(
+    golang_exe: Optional[str],
+    isolated_env: Dict[str, str],
+    tmp_path: pathlib.Path,
+    platform: str,
+) -> None:
+    if golang_exe is None:
+        pytest.skip("environment variable not set")
+    name = "conda.CMD" if platform == "win32" else "conda"
+    first, second = tmp_path / "old" / name, tmp_path / "bin" / name
+    for path, version in [(first, "4.8.1"), (second, "24.1.0")]:
+        path.parent.mkdir()
+        if platform == "win32":
+            script = f"@echo off\n>>probes.log echo {version} %*\n"
+        else:
+            script = f'#!/bin/sh\n>>probes.log echo {version} "$@"\n'
+        path.write_text(script + f"echo conda {version}\n")
+        path.chmod(0o755)
+
+    flags = [
+        "--no-install",
+        "--no-mamba",
+        "--no-micromamba",
+        "--no-conda-exe",
+        "--json",
+    ]
+    env = {
+        **isolated_env,
+        "PATH": os.pathsep.join([str(first.parent), str(second.parent)]),
+        "PATHEXT": ".CMD",
+    }
+    probes = tmp_path / "probes.log"
+    for command in [[golang_exe], [sys.executable, "-m", "ensureconda"]]:
+        probes.write_text("")
+        output = subprocess.check_output(
+            [*command, *flags], cwd=tmp_path, env=env, encoding="utf8"
+        )
+        assert json.loads(output) == {
+            "path": str(second),
+            "flavor": "conda",
+            "version": "24.1.0",
+        }
+        assert probes.read_text().splitlines() == [
+            "4.8.1 --version",
+            "24.1.0 --version",
+        ]
+
+
 @pytest.fixture(scope="session")
 def ensureconda_go_container(
     can_i_docker: bool, docker_client: Optional[docker.client.DockerClient]

@@ -91,6 +91,94 @@ def test_relative_discovery_probes_and_returns_the_same_file(
     assert found is not None and api.identify(found.path) == found
 
 
+@pytest.mark.parametrize("flavor", ["conda", "mamba", "micromamba"])
+@pytest.mark.parametrize(
+    "first_command, first_passes",
+    [
+        ("echo {flavor} 1.0", False),
+        ("exit 1", False),
+        ("echo {flavor} 2.1 >&2", False),
+        ("echo {flavor} unknown", False),
+        ("echo {flavor} 2.1", True),
+    ],
+    ids=["too-old", "nonzero-exit", "stderr-only", "unrecognized", "compatible"],
+)
+def test_path_search_selects_first_compatible_match(
+    flavor: api.Flavor,
+    first_command: str,
+    first_passes: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    windows = sys.platform == "win32"
+    name = flavor + (".CMD" if windows else "")
+    header = "@echo off" if windows else "#!/bin/sh"
+    first = executable_file(tmp_path / "first" / name)
+    second = executable_file(tmp_path / "second" / name)
+    monkeypatch.chdir(tmp_path)
+    first.write_text(
+        f"{header}\n>>probes.log echo first\n{first_command.format(flavor=flavor)}\n"
+    )
+    second.write_text(f"{header}\n>>probes.log echo second\necho {flavor} 2.2\n")
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first.parent), str(second.parent)]))
+    monkeypatch.setenv("PATHEXT", ".CMD")
+    if flavor == "conda":
+        monkeypatch.setenv("CONDA_EXE", "conda")
+
+    expected = first if first_passes else second
+    version = Version("2.1" if first_passes else "2.2")
+    assert api.ensure([f"{flavor}>=2"], install="never") == api.CondaExecutable(
+        expected, flavor, version
+    )
+    assert (
+        api.ensureconda(
+            mamba=flavor == "mamba",
+            micromamba=flavor == "micromamba",
+            conda=flavor == "conda",
+            conda_exe=False,
+            no_install=True,
+            min_mamba_version=Version("2"),
+            min_conda_version=Version("2"),
+        )
+        == expected
+    )
+    probes_per_call = ["first"] if first_passes else ["first", "second"]
+    assert (tmp_path / "probes.log").read_text().splitlines() == probes_per_call * 2
+
+
+def test_path_search_keeps_windows_extension_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(resolve, "is_windows", True)
+    monkeypatch.setenv("PATHEXT", os.pathsep.join([".EXE", ".BAT"]))
+    data_bat = executable_file(tmp_path / "data" / "conda.BAT")
+    first_bat = executable_file(tmp_path / "first" / "conda.BAT")
+    second_exe = executable_file(tmp_path / "second" / "conda.EXE")
+    third_exe = executable_file(tmp_path / "third" / "conda.EXE")
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(data_bat.parent))
+    directories = [first_bat.parent, second_exe.parent, third_exe.parent]
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, directories)))
+
+    assert list(resolve.resolve_executable("conda")) == [
+        second_exe,
+        third_exe,
+        data_bat,
+        first_bat,
+    ]
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *a, **kw: pytest.fail("unexpected version probe"),
+    )
+    assert api.ensure(["conda"], install="never", probe_version=False) == (
+        api.CondaExecutable(second_exe, "conda", None)
+    )
+    monkeypatch.setenv("CONDA_EXE", "conda")
+    assert api.ensure(["conda"], install="never", probe_version=False) == (
+        api.CondaExecutable(first_bat, "conda", None)
+    )
+
+
 @pytest.mark.parametrize("path_value", [None, ""])
 def test_missing_or_empty_path_skips_the_working_directory(
     path_value: Optional[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch

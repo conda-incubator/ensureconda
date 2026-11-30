@@ -107,9 +107,10 @@ ensureconda.ensureconda(micromamba=False, min_conda_version=None)
 `ensure()` tries an ordered sequence of targets, by default `mamba`,
 `micromamba`, `conda` and `conda_standalone`. A target can add version
 constraints in Python packaging's version-specifier syntax, such as `>=2,<3` or
-`==2.9.*`. The result's version is `None` if the executable doesn't report one,
-and such an executable can't satisfy a constraint. Later releases may add
-fields to the result or keys to `ensureconda --json`.
+`==2.9.*`. The first compatible executable can be later on `PATH` than the
+one your shell would run. The result's version is `None` if the executable
+doesn't report one, and such an executable can't satisfy a constraint. Later
+releases may add fields to the result or keys to `ensureconda --json`.
 
 The Python API and CLI check `CONDA_EXE` for conda or conda-standalone.
 For mamba or micromamba, they check `MAMBA_EXE` first and then `CONDA_EXE`.
