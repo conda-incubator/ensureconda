@@ -14,11 +14,12 @@ permissions:
 
 jobs:
   publish-go-binaries:
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       # Upload the binaries to the release.
       contents: write
-    strategy:
+    strategy: &release-strategy
       fail-fast: false
       matrix:
         goos: [linux, windows, darwin]
@@ -37,7 +38,7 @@ jobs:
           - goos: windows
             goarch: arm64
 
-    steps:
+    steps: &release-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
@@ -49,11 +50,11 @@ jobs:
         run: echo BUILD_TIME=$(date) >> ${GITHUB_ENV}
 
       - uses: wangyoucao577/go-release-action@279495102627de7960cbc33434ab01a12bae144b  # v1.55
-        if: ${{ github.event_name == 'release' }}
         env:
           # Native linux/amd64 builds otherwise link against glibc.
           CGO_ENABLED: "0"
         with:
+          upload: ${{ github.event_name == 'release' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
@@ -66,3 +67,19 @@ jobs:
             -X "main.appVersion=${{ env.APP_VERSION }}"
             -X "main.buildTime=${{ env.BUILD_TIME }}"
             -X main.gitCommit=${{ github.sha }}
+
+      - name: Check the rehearsal archive
+        if: github.event_name == 'push'
+        run: |
+          archive="ensureconda-${APP_VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          if [[ "${{ matrix.goos }}" == windows ]]; then
+            unzip -p "$archive.zip" ensureconda.exe > /dev/null
+          else
+            tar -xzOf "$archive.tar.gz" ensureconda > /dev/null
+          fi
+
+  rehearse-go-binaries:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy: *release-strategy
+    steps: *release-steps
