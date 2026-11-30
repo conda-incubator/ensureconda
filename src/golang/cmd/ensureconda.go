@@ -22,9 +22,11 @@ var (
 	// Used for flags.
 
 	rootCmd = &cobra.Command{
-		Use:   "ensureconda",
-		Short: "",
-		Long:  ``,
+		Use:               "ensureconda",
+		Short:             "",
+		Long:              ``,
+		Args:              cobra.NoArgs,
+		ValidArgsFunction: cobra.NoFileCompletions,
 		Run: func(cmd *cobra.Command, args []string) {
 			mamba, err := evaluateFlagPair(cmd, "mamba")
 			if err != nil {

@@ -462,6 +462,7 @@ def test_python_and_go_share_one_download(
 @pytest.mark.parametrize(
     "args, detail",
     [
+        (["conda"], 'unknown command "conda"'),
         (["--mamba=true", "--no-mamba=false"], "mamba no-mamba"),
         *[
             ([f"--{tool}", f"--no-{tool}"], f"{tool} no-{tool}")
@@ -488,6 +489,13 @@ def test_invalid_arguments_report_usage(
     assert result.stderr.startswith("Error: ")
     assert detail in result.stderr.splitlines()[0]
     assert "Usage:" in result.stderr
+
+
+def test_positional_completion_excludes_files(golang_exe: Optional[str]) -> None:
+    if golang_exe is None:
+        pytest.skip("environment variable not set")
+    result = subprocess.check_output([golang_exe, "__complete", ""], encoding="utf8")
+    assert result.splitlines() == [":4"]  # Cobra's ShellCompDirectiveNoFileComp.
 
 
 @pytest.mark.parametrize("as_json", [False, True], ids=["plain", "json"])
