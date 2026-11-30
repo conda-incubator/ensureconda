@@ -4,14 +4,11 @@ import pathlib
 import subprocess
 import time
 from test.helpers import run_container_test
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 import docker
 import docker.models.images
 import pytest
-
-if TYPE_CHECKING:
-    from _typeshed import StrPath
 
 
 @pytest.fixture(scope="session")
@@ -204,47 +201,22 @@ def test_concurrent_access(
     View output with:
 
     ```bash
-    pytest -s test/test_library.py::test_concurrent_access
+    pytest -s test/test_python_library.py::test_concurrent_access
     ```
     """
-    import appdirs
-
-    def user_data_dir(*args: Any, **kwargs: Any) -> str:
-        return str(tmp_path)
-
-    monkeypatch.setattr(appdirs, "user_data_dir", user_data_dir)
-
     from ensureconda.api import ensureconda
     from ensureconda.resolve import is_windows
 
-    # Clobber environment to ensure no conda executables are found
-    monkeypatch.delenv("CONDA_EXE", raising=False)
-    conda_executable = ensureconda(no_install=True)
-    remaining_attempts = 100
-    while conda_executable is not None and remaining_attempts >= 0:
-        remaining_attempts -= 1
-        paths = os.environ["PATH"].split(os.pathsep)
-        dirname = str(os.path.dirname(conda_executable))
-        print(f"Removing {dirname} from PATH")
-
-        # Need to handle the case where the directory might not be in PATH
-        if dirname in paths:
-            paths.remove(dirname)
-
-        monkeypatch.setenv("PATH", os.pathsep.join(paths))
-        conda_executable = ensureconda(no_install=True)
-    if remaining_attempts < 0:
-        raise RuntimeError("Failed to clear all conda executables from PATH")
-
-    print("Cleared all conda executables from PATH")
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", raising=False)
 
     # Function to be executed by each thread
-    def worker(thread_num: int) -> "StrPath":
+    def worker(thread_num: int) -> pathlib.Path:
         """Worker function that gets and uses a conda executable."""
         print(f"Thread {thread_num}: Starting")
 
-        # Get the conda executable, only allowing conda_standalone (not mamba/micromamba)
-        executable: Optional["StrPath"] = ensureconda(mamba=False, micromamba=False)
+        executable = ensureconda(mamba=False, micromamba=False, conda=False)
         assert executable is not None
         print(f"Thread {thread_num}: Got executable: {executable}")
 
@@ -282,11 +254,7 @@ def test_concurrent_access(
 
     end_time = time.time()
 
-    # All threads should have used the same executable
-    assert len(set(str(exe) for exe in executables)) == 1
-
-    # Verify we have the expected executable path
     ext = ".exe" if is_windows else ""
-    assert str(executables[0]).endswith(f"conda_standalone{ext}")
+    assert set(executables) == {tmp_path / f"conda_standalone{ext}"}
 
     print(f"Concurrent execution completed in {end_time - start_time:.2f} seconds")
