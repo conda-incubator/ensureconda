@@ -134,17 +134,8 @@ def test_locally_install(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ENSURECONDA_DATA_DIR", ".")
-    monkeypatch.delenv("CONDA_EXE", raising=False)
-    # remove all paths from $PATH until we don't have a conda executable
-    conda_executable = ensureconda(no_install=True)
-    while conda_executable is not None:
-        paths = os.environ["PATH"].split(os.pathsep)
-        dirname = str(os.path.dirname(conda_executable))
-        print(dirname)
-        print(paths)
-        paths.remove(dirname)
-        monkeypatch.setenv("PATH", os.pathsep.join(paths))
-        conda_executable = ensureconda(no_install=True)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", raising=False)
 
     # Ensure that we can install conda_standalone in the desired directory
     executable = ensureconda(
