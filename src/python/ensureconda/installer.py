@@ -762,11 +762,12 @@ def validate_download(path: Path, validation: DownloadValidation) -> None:
         )
     except (
         OSError,
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
         determine_versions._UnexpectedFlavor,
     ) as error:
         raise DownloadedExecutableError(
-            f"{tool}: downloaded executable failed its version check: {error}"
+            f"{tool}: downloaded executable failed its version check: "
+            f"{determine_versions._probe_failure_reason(error)}"
         ) from error
     except (InvalidVersion, UnicodeDecodeError):
         version = None

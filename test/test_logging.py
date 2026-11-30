@@ -117,7 +117,7 @@ def test_replacing_an_executable_allows_its_warning_to_be_reported_again(
             is None
         )
 
-    monkeypatch.setattr(subprocess, "check_output", version)
+    monkeypatch.setattr(determine_versions, "_check_version_output", version)
     with caplog.at_level(logging.WARNING, logger="ensureconda"):
         reject(relative)
         reject(target)
