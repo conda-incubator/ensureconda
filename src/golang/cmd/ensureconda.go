@@ -7,7 +7,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -23,9 +22,30 @@ var (
 	// Used for flags.
 
 	rootCmd = &cobra.Command{
-		Use:   "ensureconda",
-		Short: "",
-		Long:  ``,
+		Use:               "ensureconda",
+		Short:             "",
+		Long:              ``,
+		Args:              cobra.NoArgs,
+		ValidArgsFunction: cobra.NoFileCompletions,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			verbosity, err := cmd.Flags().GetInt("verbosity")
+			if err != nil {
+				return err
+			}
+			switch verbosity {
+			case 3:
+				log.SetLevel(log.TraceLevel)
+			case 2:
+				log.SetLevel(log.DebugLevel)
+			case 1:
+				log.SetLevel(log.InfoLevel)
+			case 0:
+				log.SetLevel(log.WarnLevel)
+			default:
+				return fmt.Errorf("--verbosity must be between 0 and 3 (got %d)", verbosity)
+			}
+			return nil
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			mamba, err := evaluateFlagPair(cmd, "mamba")
 			if err != nil {
@@ -59,23 +79,6 @@ var (
 			asJSON, err := cmd.Flags().GetBool("json")
 			if err != nil {
 				panic(err)
-			}
-
-			verbosity, err := cmd.Flags().GetInt("verbosity")
-			if err != nil {
-				panic(err)
-			}
-			switch verbosity {
-			case 3:
-				log.SetLevel(log.TraceLevel)
-			case 2:
-				log.SetLevel(log.DebugLevel)
-			case 1:
-				log.SetLevel(log.InfoLevel)
-			case 0:
-				log.SetLevel(log.WarnLevel)
-			default:
-				log.SetLevel(log.InfoLevel)
 			}
 
 			executable, err := ensureCondaPreferringInstalled(mamba, micromamba, conda, condaExe, noInstall, forceInstall)
@@ -355,12 +358,7 @@ func er(msg interface{}) {
 }
 
 func evaluateFlagPair(cmd *cobra.Command, flag string) (bool, error) {
-	posFlag := cmd.Flag(flag)
-	negFlag := cmd.Flag("no-" + flag)
-	if posFlag.Changed && negFlag.Changed {
-		return false, errors.New("flags are mutually exclusive")
-	}
-	negVal, err := strconv.ParseBool(negFlag.Value.String())
+	negVal, err := cmd.Flags().GetBool("no-" + flag)
 	if err != nil {
 		return false, err
 	}
@@ -371,17 +369,15 @@ func evaluateFlagPair(cmd *cobra.Command, flag string) (bool, error) {
 }
 
 func init() {
-	rootCmd.PersistentFlags().Bool("mamba", true, "Search for mamba")
-	rootCmd.PersistentFlags().Bool("no-mamba", false, "")
-
-	rootCmd.PersistentFlags().Bool("micromamba", true, "Search for micromamba, Can install")
-	rootCmd.PersistentFlags().Bool("no-micromamba", false, "")
-
-	rootCmd.PersistentFlags().Bool("conda", true, "Search for conda")
-	rootCmd.PersistentFlags().Bool("no-conda", false, "")
-
-	rootCmd.PersistentFlags().Bool("conda-exe", true, "Search for conda.exe/ conda standalong.  Can install")
-	rootCmd.PersistentFlags().Bool("no-conda-exe", false, "")
+	addToolFlags := func(tool, usage string) {
+		rootCmd.PersistentFlags().Bool(tool, true, usage)
+		rootCmd.PersistentFlags().Bool("no-"+tool, false, "")
+		rootCmd.MarkFlagsMutuallyExclusive(tool, "no-"+tool)
+	}
+	addToolFlags("mamba", "Search for mamba")
+	addToolFlags("micromamba", "Search for micromamba, Can install")
+	addToolFlags("conda", "Search for conda")
+	addToolFlags("conda-exe", "Search for conda.exe/ conda standalong.  Can install")
 
 	rootCmd.PersistentFlags().Bool("no-install", false, "Don't install stuff")
 	rootCmd.PersistentFlags().Bool("force-install", false, "Skip existing executables and download a fresh copy")

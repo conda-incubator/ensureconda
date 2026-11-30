@@ -459,6 +459,47 @@ def test_python_and_go_share_one_download(
     assert pathlib.Path(found) == target
 
 
+@pytest.mark.parametrize(
+    "args, detail",
+    [
+        (["conda"], 'unknown command "conda"'),
+        (["--verbosity=-1"], "--verbosity"),
+        (["--verbosity=4"], "--verbosity"),
+        (["--mamba=true", "--no-mamba=false"], "mamba no-mamba"),
+        *[
+            ([f"--{tool}", f"--no-{tool}"], f"{tool} no-{tool}")
+            for tool in ["mamba", "micromamba", "conda", "conda-exe"]
+        ],
+    ],
+)
+def test_invalid_arguments_report_usage(
+    golang_exe: Optional[str],
+    isolated_env: Dict[str, str],
+    args: List[str],
+    detail: str,
+) -> None:
+    if golang_exe is None:
+        pytest.skip("environment variable not set")
+    result = subprocess.run(
+        [golang_exe, "--no-install", *args],
+        env={**isolated_env, "PATH": ""},
+        capture_output=True,
+        encoding="utf8",
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.startswith("Error: ")
+    assert detail in result.stderr.splitlines()[0]
+    assert "Usage:" in result.stderr
+
+
+def test_positional_completion_excludes_files(golang_exe: Optional[str]) -> None:
+    if golang_exe is None:
+        pytest.skip("environment variable not set")
+    result = subprocess.check_output([golang_exe, "__complete", ""], encoding="utf8")
+    assert result.splitlines() == [":4"]  # Cobra's ShellCompDirectiveNoFileComp.
+
+
 @pytest.mark.parametrize("as_json", [False, True], ids=["plain", "json"])
 def test_reports_nothing_found(
     golang_exe: Optional[str], isolated_env: Dict[str, str], as_json: bool
