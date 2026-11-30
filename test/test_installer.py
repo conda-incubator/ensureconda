@@ -23,6 +23,46 @@ from ensureconda import determine_versions, installer
 from ensureconda.resolve import UnsupportedPlatformError
 
 
+@pytest.mark.parametrize(
+    "channel, expected",
+    [
+        ("", "conda-forge"),
+        ("conda-forge", "conda-forge"),
+        ("Team_42", "Team_42"),
+        ("-_7_-", "-_7_-"),
+        ("---", None),
+        ("_", None),
+        ("café", None),
+        ("٢", None),
+        ("bad/channel", None),
+        ("a.b", None),
+        ("a b", None),
+    ],
+)
+def test_channel_name(
+    channel: str, expected: Optional[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", channel)
+    if expected is None:
+        with pytest.raises(ValueError, match="Invalid channel name"):
+            installer.get_channel_name()
+    else:
+        assert installer.get_channel_name() == expected
+
+
+def test_cached_standalone_ignores_download_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", "bad/channel")
+    target = tmp_path / f"conda_standalone{installer.exe_suffix()}"
+    target.touch()
+    target.chmod(0o755)
+    assert installer.install_conda_exe(probe_version=False) == target
+    with pytest.raises(ValueError, match="Invalid channel name"):
+        installer.install_conda_exe(force=True)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now_sec = 0.0

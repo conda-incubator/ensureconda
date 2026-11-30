@@ -377,13 +377,12 @@ def stream_conda_executable(
 
 
 def get_channel_name() -> str:
-    channel = os.environ.get("ENSURECONDA_CONDA_STANDALONE_CHANNEL", "conda-forge")
-    # Raise an error if the channel name contains any non-alphanumeric characters
-    # besides - or _
-    if not channel.replace("-", "").replace("_", "").isalnum():
+    channel = os.environ.get("ENSURECONDA_CONDA_STANDALONE_CHANNEL") or "conda-forge"
+    alphanumerics = channel.replace("-", "").replace("_", "")
+    if not (alphanumerics.isascii() and alphanumerics.isalnum()):
         raise ValueError(
-            f"Invalid channel name {channel}. Channel names must be alphanumeric"
-            " and may contain hyphens and underscores."
+            f"Invalid channel name {channel!r}. Use ASCII letters, digits, hyphens or"
+            " underscores, including at least one letter or digit."
         )
     return channel
 
