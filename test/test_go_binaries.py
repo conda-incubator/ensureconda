@@ -360,8 +360,9 @@ def test_default_directory_matches_python(
             assert result.stdout == os.fsencode(executable)
 
     if not as_json and dirname == b"lat\xe9":
-        # Python's plain output fails under regular UTF-8 locales; see #144.
-        return
+        env.update(
+            LC_ALL="en_US.UTF-8", PYTHONUTF8="0", PYTHONIOENCODING="utf-8:strict"
+        )
     python_result = subprocess.run(
         [sys.executable, "-m", "ensureconda", *flags], capture_output=True, env=env
     )
