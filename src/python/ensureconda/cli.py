@@ -1,8 +1,12 @@
 import json
 import logging
 import sys
+import tarfile
 import time
-from contextlib import contextmanager
+import zipfile
+import zlib
+from contextlib import contextmanager, suppress
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Iterator, Optional, Tuple, Type, Union
 
@@ -17,7 +21,14 @@ _INSTALL_ERRORS: Tuple[Type[Exception], ...] = (
     ValueError,
     OSError,
     LookupError,
+    tarfile.TarError,
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
 )
+for _backend in ("compression.zstd", "backports.zstd", "zstandard"):
+    with suppress(ImportError):
+        _INSTALL_ERRORS += (import_module(_backend).ZstdError,)
 
 
 def _as_loose_version(obj: Union[str, Version, None]) -> Version:

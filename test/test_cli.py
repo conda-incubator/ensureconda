@@ -1,10 +1,15 @@
 import errno
+import io
+import tarfile
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, List, Optional
 
 import pytest
 import requests
 from click.testing import CliRunner
+from packaging.version import Version
 
 from ensureconda import cli, installer
 from ensureconda.cli import ensureconda_cli
@@ -13,7 +18,51 @@ from ensureconda.installer import (
     ExecutableReplacementError,
     NotPublishedError,
 )
-from ensureconda.resolve import UnsupportedPlatformError
+from ensureconda.resolve import UnsupportedPlatformError, is_windows
+
+
+@pytest.mark.parametrize("damage", ["missing-executable", "truncated-zip", "bad-zstd"])
+def test_damaged_micromamba_archive(
+    damage: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filename = "micromamba.conda"
+    data = io.BytesIO()
+    if damage == "missing-executable":
+        filename = "micromamba.tar.bz2"
+        with tarfile.open(fileobj=data, mode="w:bz2"):
+            pass
+        member = "Library/bin/micromamba.exe" if is_windows else "bin/micromamba"
+        expected = f"Error: filename '{member}' not found"
+    else:
+        pytest.importorskip(
+            "conda_package_streaming.create", reason=".conda needs zstd"
+        )
+        if damage == "truncated-zip":
+            data.write(b"PK\x03\x04")
+            expected = "not a zip file"
+        else:
+            with zipfile.ZipFile(data, "w") as archive:
+                archive.writestr("pkg-micromamba.tar.zst", b"not a zstd frame")
+            expected = "frame"
+    response = requests.Response()
+    response._content = data.getvalue()
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        installer,
+        "select_micromamba",
+        lambda *args: (f"https://example.invalid/{filename}", Version("2"), None),
+    )
+    monkeypatch.setattr(installer, "request_url_with_retry", lambda url: response)
+
+    result = CliRunner().invoke(
+        ensureconda_cli, ["--force-install", "--no-conda-exe", "--verbosity=0"]
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert len(result.output.splitlines()) == 1
+    assert result.output.startswith("Error: ")
+    assert expected in result.output
 
 
 def test_debug_installation_failure_includes_traceback(
@@ -95,6 +144,13 @@ def test_invalid_version_is_a_usage_error(option: str) -> None:
             "Error: Could not find micromamba in the package\n",
         ),
         (LookupError("missing pkg component"), "Error: missing pkg component\n"),
+        (
+            tarfile.ReadError(" invalid tar archive  \n\n  unexpected header\t"),
+            "Error: invalid tar archive unexpected header\n",
+        ),
+        (zipfile.BadZipFile("bad ZIP archive"), "Error: bad ZIP archive\n"),
+        (EOFError(), "Error: EOFError\n"),
+        (zlib.error("invalid deflate data"), "Error: invalid deflate data\n"),
         (RuntimeError(" \n\t"), "Error: RuntimeError\n"),
         (
             ValueError("Invalid channel name bad/channel"),
@@ -118,6 +174,10 @@ def test_invalid_version_is_a_usage_error(option: str) -> None:
         "checksum",
         "missing-executable",
         "missing-component",
+        "tar",
+        "zip",
+        "truncated-archive",
+        "deflate",
         "whitespace-only",
         "channel",
         "cache-permission",
