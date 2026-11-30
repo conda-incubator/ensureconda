@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import sys
 import time
 from contextlib import contextmanager
@@ -180,8 +181,10 @@ def ensureconda_cli(
             time.sleep(0.01)
             if isinstance(exe, CondaExecutable):
                 print(json.dumps(exe.to_json()), flush=True)
+            elif os.name == "posix" and getattr(sys.stdout, "buffer", None) is not None:
+                click.echo(os.fsencode(exe))
             else:
-                print(str(exe), flush=True)
+                print(exe, flush=True)
             sys.exit(0)
         else:
             logging.getLogger("ensureconda.cli").error(
