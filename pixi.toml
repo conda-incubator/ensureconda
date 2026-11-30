@@ -31,7 +31,7 @@ prek = "*"
 pytest = "*"
 python-build = "*"
 types-requests = "*"
-go = "*"
+go = { version = "*", build = "nocgo_*" }
 
 [feature.py38.dependencies]
 python = "3.8.*"
