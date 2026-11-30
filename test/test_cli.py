@@ -6,7 +6,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
-from ensureconda import cli
+from ensureconda import cli, installer
 from ensureconda.cli import ensureconda_cli
 from ensureconda.installer import (
     DownloadedExecutableError,
@@ -14,6 +14,26 @@ from ensureconda.installer import (
     NotPublishedError,
 )
 from ensureconda.resolve import UnsupportedPlatformError
+
+
+def test_debug_installation_failure_includes_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = requests.Response()
+    response._content = b'[{"attrs": {"subdir": "linux-64", "build": "0"}}]'
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", "conda-forge")
+    monkeypatch.setattr(installer, "request_url_with_retry", lambda url: response)
+
+    result = CliRunner().invoke(
+        ensureconda_cli, ["--force-install", "--no-micromamba", "--verbosity=3"]
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "Traceback (most recent call last):" in result.output
+    assert "KeyError: 'build_number'" in result.output
+    assert result.output.splitlines()[-1].startswith("Error: ")
 
 
 @pytest.mark.parametrize("option", ["--min-conda-version", "--min-mamba-version"])
@@ -66,6 +86,26 @@ def test_invalid_version_is_a_usage_error(option: str) -> None:
             "Error: micromamba: downloaded executable reports 1.5, expected 2.0"
             " satisfying >=2\n",
         ),
+        (
+            RuntimeError("SHA-256 mismatch for archive"),
+            "Error: SHA-256 mismatch for archive\n",
+        ),
+        (
+            RuntimeError("Could not find micromamba in the package"),
+            "Error: Could not find micromamba in the package\n",
+        ),
+        (LookupError("missing pkg component"), "Error: missing pkg component\n"),
+        (RuntimeError(" \n\t"), "Error: RuntimeError\n"),
+        (
+            ValueError("Invalid channel name bad/channel"),
+            "Error: Invalid channel name bad/channel\n",
+        ),
+        (PermissionError("cache is read-only"), "Error: cache is read-only\n"),
+        (
+            FileExistsError("cache path already exists"),
+            "Error: cache path already exists\n",
+        ),
+        (NotADirectoryError("cache path is a file"), "Error: cache path is a file\n"),
     ],
     ids=[
         "download-failure",
@@ -75,6 +115,14 @@ def test_invalid_version_is_a_usage_error(option: str) -> None:
         "replacement-failure",
         "replacement-failure-with-metadata",
         "invalid-download",
+        "checksum",
+        "missing-executable",
+        "missing-component",
+        "whitespace-only",
+        "channel",
+        "cache-permission",
+        "cache-exists",
+        "cache-directory",
     ],
 )
 @pytest.mark.parametrize(

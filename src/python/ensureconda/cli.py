@@ -4,19 +4,20 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Optional, Union
+from typing import Any, Iterator, Optional, Tuple, Type, Union
 
 import click
 import requests
 from packaging.version import InvalidVersion, Version
 
 from ensureconda.api import CondaExecutable, _ensure, _legacy_targets
-from ensureconda.installer import (
-    DownloadedExecutableError,
-    ExecutableReplacementError,
-    NotPublishedError,
+
+_INSTALL_ERRORS: Tuple[Type[Exception], ...] = (
+    RuntimeError,
+    ValueError,
+    OSError,
+    LookupError,
 )
-from ensureconda.resolve import UnsupportedPlatformError
 
 
 def _as_loose_version(obj: Union[str, Version, None]) -> Version:
@@ -138,17 +139,17 @@ def ensureconda_cli(
                 "--force-install requires --micromamba or --conda-exe"
             )
 
+        # Keep old-API minimums when calling the resolver directly.
+        targets = _legacy_targets(
+            mamba=mamba,
+            micromamba=micromamba,
+            conda=conda,
+            conda_exe=conda_exe,
+            min_conda_version=min_conda_version,
+            min_mamba_version=min_mamba_version,
+        )
         exe: Union[CondaExecutable, Path, None]
         try:
-            # Keep old-API minimums when calling the resolver directly.
-            targets = _legacy_targets(
-                mamba=mamba,
-                micromamba=micromamba,
-                conda=conda,
-                conda_exe=conda_exe,
-                min_conda_version=min_conda_version,
-                min_mamba_version=min_mamba_version,
-            )
             exe = _ensure(
                 targets,
                 install=(
@@ -157,8 +158,6 @@ def ensureconda_cli(
                 probe_version=as_json,
                 selection_level=logging.INFO,
             )
-            if exe is not None and not as_json:
-                exe = exe.path
         except requests.RequestException as error:
             # Each attempt has already been reported on stderr, so end with
             # one line instead of a traceback.
@@ -167,13 +166,18 @@ def ensureconda_cli(
             if detail:
                 reason += f": {detail}"
             raise click.ClickException(f"download failed: {reason}")
-        except (
-            DownloadedExecutableError,
-            ExecutableReplacementError,
-            NotPublishedError,
-            UnsupportedPlatformError,
-        ) as error:
-            raise click.ClickException(str(error))
+        except _INSTALL_ERRORS as error:
+            logging.getLogger(__name__).debug("Installation failed", exc_info=True)
+            message = (
+                error.args[0]
+                if isinstance(error, KeyError) and len(error.args) == 1
+                else error
+            )
+            lines = (line.strip() for line in str(message).splitlines())
+            detail = " ".join(line for line in lines if line) or type(error).__name__
+            raise click.ClickException(detail)
+        if exe is not None and not as_json:
+            exe = exe.path
         if exe:
             logging.getLogger("ensureconda.cli").info("Found compatible executable")
             # silly thing to force correct output order
