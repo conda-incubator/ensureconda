@@ -141,18 +141,21 @@ func TestExecutableVersionRejectionDiagnostics(t *testing.T) {
 func TestExecutableCandidates(t *testing.T) {
 	tests := []struct {
 		name    string
+		path    string
 		goos    string
 		pathExt string
 		want    []string
 	}{
-		{"unix ignores PATHEXT", "linux", ".EXE", []string{"tool"}},
-		{"windows uses PATHEXT", "windows", ".COM;.EXE;.BAT", []string{"tool.COM", "tool.EXE", "tool.BAT"}},
-		{"windows default PATHEXT", "windows", "", []string{"tool.COM", "tool.EXE", "tool.BAT", "tool.CMD"}},
-		{"windows skips empty entries", "windows", ".EXE;;.BAT;", []string{"tool.EXE", "tool.BAT"}},
+		{"unix ignores PATHEXT", "tool", "linux", ".EXE", []string{"tool"}},
+		{"windows uses PATHEXT", "tool", "windows", ".COM;.EXE;.BAT", []string{"tool.COM", "tool.EXE", "tool.BAT"}},
+		{"windows default PATHEXT", "tool", "windows", "", []string{"tool.COM", "tool.EXE", "tool.BAT", "tool.CMD"}},
+		{"windows skips empty entries", "tool", "windows", ".EXE;;.BAT;", []string{"tool.EXE", "tool.BAT"}},
+		{"windows preserves a recognized suffix", "tool.exe", "windows", ".COM;.EXE", []string{"tool.exe"}},
+		{"windows appends to an unrecognized suffix", "tool.py", "windows", ".COM;.EXE", []string{"tool.py.COM", "tool.py.EXE"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := executableCandidates("tool", tt.goos, tt.pathExt)
+			got := executableCandidates(tt.path, tt.goos, tt.pathExt)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("executableCandidates() = %v, want %v", got, tt.want)
 			}
@@ -183,6 +186,23 @@ func TestFindExecutable(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("FindExecutable(%q) = %q, %v; want %q", searchPath, got, err, want)
 		}
+	}
+}
+
+func TestResolveExecutableIgnoresCondaExe(t *testing.T) {
+	t.Setenv("PATH", "")
+	t.Setenv("PATHEXT", ".EXE")
+	name := "conda"
+	if runtime.GOOS == "windows" {
+		name += ".EXE"
+	}
+	override := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(override, nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONDA_EXE", override)
+	if got, err := ResolveExecutable("conda", t.TempDir(), acceptAny); err == nil {
+		t.Fatalf("ResolveExecutable found %q outside the data directory and PATH", got)
 	}
 }
 

@@ -27,6 +27,7 @@ $ conda install -c conda-forge ensureconda
 
 ensureconda is also available as a stand-alone Go binary; the Linux builds are
 statically linked. It finds or installs an executable and prints its path.
+The `conda` target checks `CONDA_EXE` first.
 
 These can be downloaded from [releases](https://github.com/conda-incubator/ensureconda/releases/latest)
 

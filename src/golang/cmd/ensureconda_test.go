@@ -8,6 +8,12 @@ import (
 	"github.com/Wessie/appdirs"
 )
 
+func TestMain(m *testing.M) {
+	os.Unsetenv("CONDA_EXE")
+	os.Unsetenv("MAMBA_EXE")
+	os.Exit(m.Run())
+}
+
 func TestDataDirectoryOverride(t *testing.T) {
 	previous := TestSitePath
 	TestSitePath = ""

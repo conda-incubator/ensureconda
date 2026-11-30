@@ -169,8 +169,20 @@ func executableVersionWord(lines [][]string, prefix string) string {
 // resolveExecutableWithVersion keeps the version that accepted the candidate,
 // so reporting metadata doesn't need another call to --version.
 func resolveExecutableWithVersion(name, dataDir string, check versionCheck) (*condaExecutable, error) {
+	var override string
+	if name == "conda" {
+		override = condaExeFromEnv()
+		if override != "" {
+			if version, err := check(override); err == nil && version != nil {
+				return newCondaExecutable(override, name, *version), nil
+			}
+		}
+	}
 	var version *pep440.Version
 	path, err := ResolveExecutable(name, dataDir, func(path string) (bool, error) {
+		if path == override || (runtime.GOOS == "windows" && strings.EqualFold(path, override)) {
+			return false, nil
+		}
 		var err error
 		version, err = check(path)
 		return version != nil, err
@@ -182,18 +194,35 @@ func resolveExecutableWithVersion(name, dataDir string, check versionCheck) (*co
 }
 
 func ResolveExecutable(executableName string, dataDir string, versionPredicate func(path string) (bool, error)) (string, error) {
-	path := os.Getenv("PATH")
-	var filteredPaths []string
-	// Append our special path first
-	filteredPaths = append(filteredPaths, dataDir)
+	dirs := append([]string{dataDir}, filteredPathDirs()...)
+	return findExecutableInDirs(executableName, dirs, versionPredicate)
+}
 
-	for _, dir := range filepath.SplitList(path) {
-		bad := filepath.Join(".pyenv", "shims")
-		if !strings.Contains(dir, bad) {
-			filteredPaths = append(filteredPaths, dir)
+func filteredPathDirs() []string {
+	var dirs []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !strings.Contains(dir, filepath.Join(".pyenv", "shims")) {
+			dirs = append(dirs, dir)
 		}
 	}
-	return findExecutableInDirs(executableName, filteredPaths, versionPredicate)
+	return dirs
+}
+
+func condaExeFromEnv() string {
+	value := os.Getenv("CONDA_EXE")
+	if value == "" {
+		return ""
+	}
+	if filepath.Base(value) == value {
+		// The first executable on PATH is the override, even if its version is rejected.
+		path, _ := findExecutableInDirs(value, filteredPathDirs(), func(string) (bool, error) { return true, nil })
+		return path
+	}
+	path, err := pathForExecution(value)
+	if err != nil || assertExecutable(path) != nil {
+		return ""
+	}
+	return path
 }
 
 // defaultPathExt is used on Windows when PATHEXT is unset.
@@ -212,6 +241,9 @@ func executableCandidates(path string, goos string, pathExt string) []string {
 	var candidates []string
 	for _, ext := range strings.Split(pathExt, ";") {
 		if ext != "" {
+			if strings.EqualFold(filepath.Ext(path), ext) {
+				return []string{path}
+			}
 			candidates = append(candidates, path+ext)
 		}
 	}

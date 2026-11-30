@@ -213,7 +213,6 @@ func resolveSteps(steps []resolutionStep, forceInstall bool) (*condaExecutable, 
 	if forceInstall {
 		rejectionLevel = log.WarnLevel
 	}
-	// TODO: check $CONDA_EXE when searching for conda
 	searchChecks := map[string]versionCheck{
 		"mamba":            executableWithMinVersion(obs, minMambaVersion, log.InfoLevel, "mamba", ""),
 		"micromamba":       micromambaCheck(obs, log.InfoLevel),
