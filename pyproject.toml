@@ -59,14 +59,7 @@ source = "vcs"
 version-file = "src/python/ensureconda/_version.py"
 
 [tool.hatch.build.targets.sdist]
-exclude = [
-  "/.github",
-  "/src/golang",
-  "/test",
-  "/go.mod",
-  "/go.sum",
-  "/main.go",
-]
+only-include = ["src/python/ensureconda"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/python/ensureconda"]
