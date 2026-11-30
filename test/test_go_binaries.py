@@ -463,6 +463,8 @@ def test_python_and_go_share_one_download(
     "args, detail",
     [
         (["conda"], 'unknown command "conda"'),
+        (["--verbosity=-1"], "--verbosity"),
+        (["--verbosity=4"], "--verbosity"),
         (["--mamba=true", "--no-mamba=false"], "mamba no-mamba"),
         *[
             ([f"--{tool}", f"--no-{tool}"], f"{tool} no-{tool}")

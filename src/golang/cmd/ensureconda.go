@@ -27,6 +27,25 @@ var (
 		Long:              ``,
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			verbosity, err := cmd.Flags().GetInt("verbosity")
+			if err != nil {
+				return err
+			}
+			switch verbosity {
+			case 3:
+				log.SetLevel(log.TraceLevel)
+			case 2:
+				log.SetLevel(log.DebugLevel)
+			case 1:
+				log.SetLevel(log.InfoLevel)
+			case 0:
+				log.SetLevel(log.WarnLevel)
+			default:
+				return fmt.Errorf("--verbosity must be between 0 and 3 (got %d)", verbosity)
+			}
+			return nil
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			mamba, err := evaluateFlagPair(cmd, "mamba")
 			if err != nil {
@@ -60,23 +79,6 @@ var (
 			asJSON, err := cmd.Flags().GetBool("json")
 			if err != nil {
 				panic(err)
-			}
-
-			verbosity, err := cmd.Flags().GetInt("verbosity")
-			if err != nil {
-				panic(err)
-			}
-			switch verbosity {
-			case 3:
-				log.SetLevel(log.TraceLevel)
-			case 2:
-				log.SetLevel(log.DebugLevel)
-			case 1:
-				log.SetLevel(log.InfoLevel)
-			case 0:
-				log.SetLevel(log.WarnLevel)
-			default:
-				log.SetLevel(log.InfoLevel)
 			}
 
 			executable, err := ensureCondaPreferringInstalled(mamba, micromamba, conda, condaExe, noInstall, forceInstall)
