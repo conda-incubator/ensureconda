@@ -114,14 +114,15 @@ func (a AnacondaPkgs) Less(i, j int) bool {
 }
 func (a AnacondaPkgs) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
 
+var validChannelName = regexp.MustCompile(`^[-_]*[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
+
 func getChannelName() (string, error) {
 	channel := os.Getenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL")
 	if channel == "" {
 		channel = "conda-forge"
 	}
-	validChannelName := regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 	if !validChannelName.MatchString(channel) {
-		return "", fmt.Errorf("invalid channel name %s. Channel names must be alphanumeric and may contain hyphens and underscores", channel)
+		return "", fmt.Errorf("invalid channel name %q. Use ASCII letters, digits, hyphens or underscores, including at least one letter or digit", channel)
 	}
 
 	return channel, nil

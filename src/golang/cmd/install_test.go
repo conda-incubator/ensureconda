@@ -64,6 +64,30 @@ func TestInstallMicromamba(t *testing.T) {
 	}
 }
 
+func TestChannelName(t *testing.T) {
+	for _, tt := range []struct{ channel, want string }{
+		{"", "conda-forge"},
+		{"conda-forge", "conda-forge"},
+		{"Team_42", "Team_42"},
+		{"-_7_-", "-_7_-"},
+		{"---", ""},
+		{"_", ""},
+		{"café", ""},
+		{"٢", ""},
+		{"bad/channel", ""},
+		{"a.b", ""},
+		{"a b", ""},
+	} {
+		t.Run(tt.channel, func(t *testing.T) {
+			t.Setenv("ENSURECONDA_CONDA_STANDALONE_CHANNEL", tt.channel)
+			got, err := getChannelName()
+			if got != tt.want || (err != nil) != (tt.want == "") {
+				t.Errorf("getChannelName() = %q, %v for %q; want %q", got, err, tt.channel, tt.want)
+			}
+		})
+	}
+}
+
 func TestCachedStandaloneIgnoresDownloadChannel(t *testing.T) {
 	skipOnWindows(t)
 	useSitePath(t)
