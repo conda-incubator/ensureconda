@@ -44,29 +44,49 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        with:
+          go-version: stable
+          cache: false
+
       - name: Set APP_VERSION env
         run: echo APP_VERSION=$(echo ${GITHUB_REF} | rev | cut -d'/' -f 1 | rev ) >> ${GITHUB_ENV}
       - name: Set BUILD_TIME env
         run: echo BUILD_TIME=$(date) >> ${GITHUB_ENV}
 
-      - uses: wangyoucao577/go-release-action@279495102627de7960cbc33434ab01a12bae144b  # v1.55
+      - name: Build and package
         env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
           # Native linux/amd64 builds otherwise link against glibc.
           CGO_ENABLED: "0"
-        with:
-          upload: ${{ github.event_name == 'release' }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          goos: ${{ matrix.goos }}
-          goarch: ${{ matrix.goarch }}
-          build_flags: -v
-          sha256sum: TRUE
-          binary_name: ensureconda
           # -s -w strip the symbol table and debug info, roughly halving the download.
-          ldflags: >-
+          LDFLAGS: >-
             -s -w
             -X "main.appVersion=${{ env.APP_VERSION }}"
             -X "main.buildTime=${{ env.BUILD_TIME }}"
             -X main.gitCommit=${{ github.sha }}
+        run: |
+          go build -v -o dist/ -ldflags "$LDFLAGS"
+          asset="ensureconda-${APP_VERSION}-${GOOS}-${GOARCH}"
+          if [[ "$GOOS" == windows ]]; then
+            asset+=.zip
+            zip -j "$asset" dist/ensureconda.exe
+          else
+            asset+=.tar.gz
+            tar -czf "$asset" --owner=0 --group=0 -C dist ensureconda
+          fi
+          md5sum "$asset" | cut -d ' ' -f 1 > "$asset.md5"
+          sha256sum "$asset" | cut -d ' ' -f 1 > "$asset.sha256"
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+
+      - name: Upload to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" "$ASSET" "$ASSET.md5" "$ASSET.sha256" --clobber
 
       - name: Check the rehearsal archive
         if: github.event_name == 'push'

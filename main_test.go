@@ -20,7 +20,7 @@ func releaseLinkerFlags(t *testing.T) string {
 	lines := strings.Split(string(workflow), "\n")
 	var flags []string
 	for i, line := range lines {
-		if strings.TrimSpace(line) != "ldflags: >-" {
+		if strings.TrimSpace(line) != "LDFLAGS: >-" {
 			continue
 		}
 		indent := len(line) - len(strings.TrimLeft(line, " "))
