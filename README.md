@@ -116,7 +116,7 @@ releases may add fields to the result or keys to `ensureconda --json`.
 The Python API and CLI check `CONDA_EXE` for conda or conda-standalone.
 For mamba or micromamba, they check `MAMBA_EXE` first and then `CONDA_EXE`.
 If no launcher matches the requested tool and version, they search the data
-directory and `PATH`. The `conda` target also accepts conda-standalone.
+directory and `PATH`.
 
 Version constraints skip prereleases unless you request one, as in
 `micromamba>=2.0rc1`. A plain `micromamba` target can use an installed

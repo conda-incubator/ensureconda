@@ -189,7 +189,9 @@ def ensure(
     For mamba and micromamba, try MAMBA_EXE and then CONDA_EXE. For conda
     and conda_standalone, try CONDA_EXE. If the launchers do not satisfy
     the current target, continue with the data directory and PATH. The conda
-    target accepts conda or conda_standalone. Other targets match one flavor.
+    target also accepts a conda_standalone or conda-standalone launcher from
+    CONDA_EXE. To find conda_standalone in the data directory or on PATH,
+    include conda_standalone in targets.
 
     install selects when installation is attempted. Only micromamba and
     conda_standalone can be installed.
@@ -204,9 +206,10 @@ def ensure(
       tool at most once per call. Requires at least one installable target.
 
     Return the path, flavor, and version, or None if no compatible executable
-    is found. An installed candidate that cannot run is logged and skipped.
-    Successful installed commands with unparseable or undecodable output can
-    satisfy unconstrained targets, with version=None.
+    is found. Log and skip an installed candidate if its version command
+    fails. An unconstrained target can accept version=None after a successful
+    probe with an unreadable version. The output must identify a compatible
+    tool or, when the output is inconclusive, the filename must do so.
 
     With probe_version=False, probe installed candidates only for constrained
     targets. A bare target returns version=None. It uses the filename or, if
@@ -443,6 +446,8 @@ def identify(executable: _StrPath) -> CondaExecutable:
     A bare version is shared by mamba 2 and micromamba. A conda version line
     is shared by conda and conda-standalone. The filename distinguishes tools
     within each pair, defaulting to micromamba and conda respectively.
+    If ``--version`` cannot start, exits unsuccessfully, or times out, a
+    recognized filename still gives a result with version=None.
 
     Raises FileNotFoundError if the executable doesn't exist, PermissionError
     if it isn't executable, and ValueError if it can't be recognized.
