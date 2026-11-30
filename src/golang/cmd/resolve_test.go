@@ -2,18 +2,44 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	pep440 "github.com/aquasecurity/go-pep440-version"
 	log "github.com/sirupsen/logrus"
 )
 
 func acceptAny(string) (bool, error) { return true, nil }
+
+func TestVersionProbeTimesOutWhileChildHoldsOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conda")
+	script := "#!/bin/sh\necho conda 25.1\nsleep 5\n"
+	if runtime.GOOS == "windows" {
+		path += ".cmd"
+		script = "@echo off\r\necho conda 25.1\r\nping -n 6 127.0.0.1\r\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := runVersionProbe(path, 250*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("version probe error = %v, want deadline exceeded", err)
+	}
+	if !strings.Contains(err.Error(), "--version timed out after 0.25 seconds") {
+		t.Errorf("version probe error omits the command or time limit: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 4*time.Second {
+		t.Errorf("version probe waited %v for a launcher's child", elapsed)
+	}
+}
 
 func TestParseExecutableVersion(t *testing.T) {
 	for _, tt := range []struct {
