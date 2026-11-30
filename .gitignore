@@ -16,9 +16,9 @@ wheelhouse/
 pip-wheel-metadata/
 # Rever
 rever/
-src/golang/ensureconda*
 # binaries
 /ensureconda
 /ensureconda.exe
+/ensureconda-*
 # Version we ship
 src/python/ensureconda/_version.py
