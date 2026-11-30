@@ -4,6 +4,8 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import (
     Dict,
     Literal,
     Optional,
+    Sequence,
     Set,
     Tuple,
     Union,
@@ -22,6 +25,8 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 logger = logging.getLogger(__name__)
+
+_VERSION_TIMEOUT = 60
 
 if TYPE_CHECKING or sys.version_info >= (3, 9):
     _StrPath = Union[str, os.PathLike[str]]
@@ -110,19 +115,37 @@ def _observation_key(path: _StrPath) -> Optional[Path]:
         return None
 
 
+def _check_version_output(args: Sequence[_StrPath]) -> bytes:
+    # On Windows subprocess drains stdout after killing the launcher. A child
+    # that inherited a pipe could keep that read blocked past the timeout.
+    with tempfile.TemporaryFile() if os.name == "nt" else nullcontext() as capture:
+        result = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture is None else capture,
+            stderr=subprocess.DEVNULL,
+            timeout=_VERSION_TIMEOUT,
+        )
+        if capture is not None:
+            capture.seek(0)
+            result.stdout = capture.read()
+    result.check_returncode()
+    return result.stdout
+
+
 def _run_version(exe: _StrPath) -> _ProbeResult:
     try:
         # Check the exit status before decoding stdout. A decode error on its
         # own means the command ran successfully and its version is unknown.
-        output = subprocess.check_output([exe, "--version"], stderr=subprocess.DEVNULL)
+        output = _check_version_output([exe, "--version"])
         return output.decode("utf-8")
     except subprocess.CalledProcessError as error:
-        # The public version helpers expose the captured output as text.
+        # The public version helpers expose text output on a nonzero exit.
         if error.output is not None:
             text = error.output.decode("utf-8", errors="replace")
             error.output = text.replace("\r\n", "\n").replace("\r", "\n")
         return error
-    except (OSError, UnicodeDecodeError) as error:
+    except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError) as error:
         return error
 
 
@@ -441,14 +464,18 @@ def _matches_target_flavor(
     return candidate in ("conda", "conda_standalone")
 
 
+def _probe_failure_reason(error: Exception) -> str:
+    if isinstance(error, subprocess.CalledProcessError):
+        return f"`--version` exited with status {error.returncode}"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f"`--version` timed out after {_VERSION_TIMEOUT} seconds"
+    return str(error)
+
+
 def _warn_probe_failure(
     path: Path, error: Exception, observations: Optional[_Observations]
 ) -> None:
-    reason = (
-        f"`--version` exited with status {error.returncode}"
-        if isinstance(error, subprocess.CalledProcessError)
-        else str(error)
-    )
+    reason = _probe_failure_reason(error)
     if observations is not None:
         reported = observations.reported_failures.setdefault(
             _observation_key(path) or path, set()
@@ -488,22 +515,20 @@ def check_executable(
         except _UnexpectedFlavor as error:
             candidate_flavor = error.actual
         except (
-            subprocess.CalledProcessError,
+            subprocess.SubprocessError,
             OSError,
             InvalidVersion,
             UnicodeDecodeError,
         ) as error:
             # Unknown metadata is acceptable without a constraint, but a
             # command that cannot run must never pass a requested probe.
-            if constrained or isinstance(
-                error, (subprocess.CalledProcessError, OSError)
-            ):
+            if constrained or isinstance(error, (subprocess.SubprocessError, OSError)):
                 if rejection_level is not None:
                     _warn_probe_failure(path, error, observations)
                 return None
     elif observations is not None:
         recorded, verified = observations.for_bare_target(path)
-        if isinstance(recorded, subprocess.CalledProcessError):
+        if isinstance(recorded, subprocess.SubprocessError):
             return None
         if isinstance(recorded, str):
             observed = _flavor_from_output(recorded, candidate_flavor)

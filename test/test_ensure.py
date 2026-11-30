@@ -151,11 +151,18 @@ def test_unprobed_installation(monkeypatch: pytest.MonkeyPatch) -> None:
     "error, skip",
     [
         (subprocess.CalledProcessError(1, [str(MICROMAMBA), "--version"]), True),
+        (subprocess.TimeoutExpired([str(MICROMAMBA), "--version"], 59.999), True),
         (OSError(8, "Exec format error"), True),
         (InvalidVersion("Invalid version: 'garbage'"), False),
         (UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), False),
     ],
-    ids=["nonzero-exit", "exec-error", "invalid-version", "undecodable-output"],
+    ids=[
+        "nonzero-exit",
+        "timeout",
+        "exec-error",
+        "invalid-version",
+        "undecodable-output",
+    ],
 )
 def test_unconstrained_probe_errors(
     installed: bool,
@@ -182,11 +189,12 @@ def test_unconstrained_probe_errors(
     assert result == (None if skip else CondaExecutable(MICROMAMBA, "micromamba", None))
     captured = log_messages()
     if skip:
-        reason = (
-            "`--version` exited with status 1"
-            if isinstance(error, subprocess.CalledProcessError)
-            else str(error)
-        )
+        if isinstance(error, subprocess.CalledProcessError):
+            reason = "`--version` exited with status 1"
+        elif isinstance(error, subprocess.TimeoutExpired):
+            reason = "`--version` timed out after 60 seconds"
+        else:
+            reason = str(error)
         assert captured == (
             f"Skipping {MICROMAMBA}: could not determine its version ({reason})\n"
         )

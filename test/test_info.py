@@ -5,6 +5,7 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union, cast
+from unittest.mock import Mock
 
 import pytest
 from click.testing import CliRunner
@@ -37,7 +38,7 @@ def fake_version_outputs(
             raise subprocess.CalledProcessError(1, args)
         return outputs[name].encode()
 
-    monkeypatch.setattr(subprocess, "check_output", check_output)
+    monkeypatch.setattr(determine_versions, "_check_version_output", check_output)
     return calls
 
 
@@ -559,12 +560,13 @@ def test_unprobed_conda_fallback_after_running_a_mamba_shell_launcher(
     "first, accepted",
     [
         (subprocess.CalledProcessError(1, "conda"), False),
+        (subprocess.TimeoutExpired("conda", 1), False),
         (OSError("busy"), True),
         (b"\xff", True),
     ],
-    ids=["nonzero-exit", "failed-to-start", "undecodable-output"],
+    ids=["nonzero-exit", "timeout", "failed-to-start", "undecodable-output"],
 )
-def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
+def test_a_nonzero_exit_or_timeout_vetoes_a_later_unprobed_candidate(
     first: Union[Exception, bytes],
     accepted: bool,
     set_conda_exe: Callable[[str], Path],
@@ -580,7 +582,7 @@ def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
             raise output
         return output
 
-    monkeypatch.setattr(subprocess, "check_output", check_output)
+    monkeypatch.setattr(determine_versions, "_check_version_output", check_output)
     result = ensure(["conda>=25", "conda"], install="never", probe_version=False)
     assert result == (CondaExecutable(conda, "conda", None) if accepted else None)
     assert ensure(["conda"], install="never", probe_version=False) == (
@@ -588,13 +590,42 @@ def test_only_a_nonzero_exit_vetoes_a_later_unprobed_candidate(
     )
 
 
-def test_later_constrained_target_probes_an_unverifiable_launcher_again(
+def test_unchanged_launcher_timeout_is_reused_across_targets(
     set_conda_exe: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     conda = set_conda_exe("conda.exe")
+    monkeypatch.setattr(
+        determine_versions, "_fingerprint", lambda path: (1, 2, 3, 4, 5)
+    )
+    probe = Mock(side_effect=subprocess.TimeoutExpired([conda, "--version"], 2))
+    monkeypatch.setattr(determine_versions, "_check_version_output", probe)
+
+    assert (
+        ensure(
+            ["conda>=25", "conda>=24", "conda"], install="never", probe_version=False
+        )
+        is None
+    )
+    probe.assert_called_once_with([conda, "--version"])
+
+
+@pytest.mark.parametrize(
+    "first",
+    [b"mamba 1.5.12\nconda 24.11.3", subprocess.TimeoutExpired("conda", 60)],
+    ids=["old-version", "timeout"],
+)
+def test_later_constrained_target_probes_an_unverifiable_launcher_again(
+    first: Union[bytes, subprocess.TimeoutExpired],
+    set_conda_exe: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conda = set_conda_exe("conda.exe")
     monkeypatch.setattr(determine_versions, "_fingerprint", lambda path: None)
-    outputs = iter([b"mamba 1.5.12\nconda 24.11.3", b"conda 25.1"])
-    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: next(outputs))
+    monkeypatch.setattr(
+        determine_versions,
+        "_check_version_output",
+        Mock(side_effect=[first, b"conda 25.1"]),
+    )
 
     assert ensure(["mamba>=2", "conda>=25"], install="never", probe_version=False) == (
         CondaExecutable(conda, "conda", Version("25.1"))
@@ -802,7 +833,7 @@ def test_probe_warnings_distinguish_files_and_exit_statuses(
     def check_output(args: List[Any], **kwargs: Any) -> bytes:
         raise subprocess.CalledProcessError(next(statuses[args[0]]), args)
 
-    monkeypatch.setattr(subprocess, "check_output", check_output)
+    monkeypatch.setattr(determine_versions, "_check_version_output", check_output)
     with caplog.at_level(logging.WARNING, logger="ensureconda"):
         assert ensure(["mamba", "micromamba", "conda"], install="never") is None
     assert caplog.messages == [
@@ -834,14 +865,53 @@ def test_identify_rejects_unrecognized_executables(
 
 
 @pytest.mark.parametrize(
+    "failure,reason",
+    [
+        (
+            subprocess.CalledProcessError(7, "wrapper"),
+            "`--version` exited with status 7",
+        ),
+        (
+            subprocess.TimeoutExpired("wrapper", 59.999),
+            "`--version` timed out after 60 seconds",
+        ),
+    ],
+)
+def test_identify_explains_why_a_wrapper_could_not_be_recognized(
+    failure: subprocess.SubprocessError,
+    reason: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrapper = executable_file(tmp_path / "wrapper")
+    monkeypatch.setattr(
+        determine_versions, "_check_version_output", Mock(side_effect=failure)
+    )
+
+    with pytest.raises(ValueError) as error:
+        identify(wrapper)
+    assert (
+        str(error.value) == f"{wrapper} is not a recognized conda executable ({reason})"
+    )
+    assert error.value.__cause__ is failure
+
+
+@pytest.mark.parametrize(
     "probe_result",
     [
         subprocess.CalledProcessError(1, ["micromamba", "--version"]),
+        subprocess.TimeoutExpired(["micromamba", "--version"], 60),
         OSError(8, "Exec format error"),
         b"garbage",
         b"\xff",
     ],
-    ids=["nonzero-exit", "exec-error", "invalid-version", "undecodable-output"],
+    ids=[
+        "nonzero-exit",
+        "timeout",
+        "exec-error",
+        "invalid-version",
+        "undecodable-output",
+    ],
 )
 def test_identify_still_reports_unknown_version_after_probe_failure(
     probe_result: Union[Exception, bytes],
@@ -855,7 +925,7 @@ def test_identify_still_reports_unknown_version_after_probe_failure(
         return probe_result
 
     executable = executable_file(tmp_path / "micromamba")
-    monkeypatch.setattr(subprocess, "check_output", broken_version)
+    monkeypatch.setattr(determine_versions, "_check_version_output", broken_version)
 
     assert identify(executable) == CondaExecutable(executable, "micromamba", None)
     assert log_messages() == ""

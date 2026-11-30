@@ -559,7 +559,7 @@ def test_install_reuses_an_executable_that_runs_by_default(
 
     monkeypatch.setattr(installer, "site_path", lambda: tmp_path)
     monkeypatch.setattr(installer, "request_url_with_retry", request)
-    monkeypatch.setattr("subprocess.check_output", check_output)
+    monkeypatch.setattr(determine_versions, "_check_version_output", check_output)
 
     if runs:
         assert install() == existing

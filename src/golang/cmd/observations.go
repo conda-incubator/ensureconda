@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -38,7 +39,7 @@ func observationKey(path string) string {
 
 func (o *observer) versionOutput(executable string) ([]byte, error) {
 	if o == nil {
-		return exec.Command(executable, "--version").Output()
+		return runVersionProbe(executable, versionProbeTimeout)
 	}
 	key := observationKey(executable)
 	current, known := fileFingerprint(executable)
@@ -47,10 +48,10 @@ func (o *observer) versionOutput(executable string) ([]byte, error) {
 	if recorded, found := o.entries[key]; known && found && recorded.fingerprint == current {
 		return recorded.output, recorded.err
 	}
-	output, err := exec.Command(executable, "--version").Output()
+	output, err := runVersionProbe(executable, versionProbeTimeout)
 	var exited *exec.ExitError
 	// A failure to start, such as a busy text file, may not happen again.
-	if known && (err == nil || errors.As(err, &exited)) {
+	if known && (err == nil || errors.As(err, &exited) || errors.Is(err, context.DeadlineExceeded)) {
 		// A change during the probe moves ctime past this record.
 		o.entries[key] = observation{current, output, err}
 	}

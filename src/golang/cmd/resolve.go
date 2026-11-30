@@ -1,18 +1,52 @@
 package cmd
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	pep440 "github.com/aquasecurity/go-pep440-version"
 	log "github.com/sirupsen/logrus"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 type versionCheck func(executable string) (*pep440.Version, error)
+
+const versionProbeTimeout = 60 * time.Second
+
+func runVersionProbe(executable string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "--version")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	// A launcher's child may keep stdout open after the launcher is killed.
+	cmd.Cancel = func() error {
+		err := cmd.Process.Kill()
+		_ = stdout.Close()
+		return err
+	}
+	var output []byte
+	if err = cmd.Start(); err == nil {
+		output, err = io.ReadAll(stdout)
+		if waitErr := cmd.Wait(); waitErr != nil {
+			err = waitErr
+		}
+	}
+	if deadlineErr := ctx.Err(); deadlineErr != nil {
+		return nil, fmt.Errorf("--version timed out after %g seconds: %w", timeout.Seconds(), deadlineErr)
+	}
+	return output, err
+}
 
 func executableWithMinVersion(obs *observer, minVersion pep440.Version, rejectionLevel log.Level, prefixes ...string) versionCheck {
 	return func(executable string) (*pep440.Version, error) {

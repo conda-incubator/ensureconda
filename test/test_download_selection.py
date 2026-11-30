@@ -511,7 +511,8 @@ def test_download_log_names_destination(
 
 @pytest.mark.parametrize("target", ["micromamba", "micromamba>=1"])
 @pytest.mark.parametrize(
-    "output", ["", "new-format", "undecodable", "nonzero", "0.0.0.dev0+placeholder"]
+    "output",
+    ["", "new-format", "undecodable", "nonzero", "timeout", "0.0.0.dev0+placeholder"],
 )
 def test_download_with_unknown_version(
     target: str,
@@ -529,10 +530,12 @@ def test_download_with_unknown_version(
             return b"\xff"
         if output == "nonzero":
             raise subprocess.CalledProcessError(1, "micromamba --version")
+        if output == "timeout":
+            raise subprocess.TimeoutExpired("micromamba --version", 59.999)
         return output.encode()
 
-    monkeypatch.setattr(subprocess, "check_output", check_output)
-    if target == "micromamba" and output != "nonzero":
+    monkeypatch.setattr(determine_versions, "_check_version_output", check_output)
+    if target == "micromamba" and output not in ("nonzero", "timeout"):
         assert api.ensure([target], install="force") == api.CondaExecutable(
             cached, "micromamba", None
         )
@@ -540,6 +543,15 @@ def test_download_with_unknown_version(
     else:
         with pytest.raises(installer.DownloadedExecutableError) as error:
             api.ensure([target], install="force")
+        if output in ("timeout", "nonzero"):
+            reason = (
+                "timed out after 60 seconds"
+                if output == "timeout"
+                else "exited with status 1"
+            )
+            assert str(error.value) == (
+                f"micromamba: downloaded executable failed its version check: `--version` {reason}"
+            )
         assert "prereleases" not in str(error.value)
         assert cached.read_bytes() == b"old"
 
@@ -575,7 +587,7 @@ def test_legacy_zero_minimum_rejects_download_with_unknown_version(
     monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
     serve_package(monkeypatch, "micromamba")
-    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: b"")
+    monkeypatch.setattr(determine_versions, "_check_version_output", lambda args: b"")
 
     with pytest.raises(
         installer.DownloadedExecutableError, match="reports unknown version"

@@ -24,11 +24,18 @@ WORKING_MICROMAMBA = Path("working", "micromamba")
     "error",
     [
         subprocess.CalledProcessError(1, [str(BROKEN_MAMBA), "--version"]),
+        subprocess.TimeoutExpired([str(BROKEN_MAMBA), "--version"], 1),
         OSError(8, "Exec format error"),
         InvalidVersion("Invalid version: 'garbage'"),
         UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
     ],
-    ids=["nonzero-exit", "exec-error", "invalid-version", "undecodable-output"],
+    ids=[
+        "nonzero-exit",
+        "timeout",
+        "exec-error",
+        "invalid-version",
+        "undecodable-output",
+    ],
 )
 def test_skip_candidate_whose_version_check_fails(
     error: Exception,
