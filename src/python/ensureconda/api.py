@@ -1,7 +1,6 @@
 import errno
 import logging
 import os
-import subprocess
 from pathlib import Path
 from typing import (
     Callable,
@@ -27,7 +26,6 @@ from ensureconda.determine_versions import (
     _flavor_from_output,
     _Observations,
     _parse_version,
-    _probe_failure_reason,
     _StrPath,
     _version_output,
     _VersionConstraint,
@@ -446,11 +444,13 @@ def identify(executable: _StrPath) -> CondaExecutable:
     A bare version is shared by mamba 2 and micromamba. A conda version line
     is shared by conda and conda-standalone. The filename distinguishes tools
     within each pair, defaulting to micromamba and conda respectively.
-    If ``--version`` cannot start, exits unsuccessfully, or times out, a
-    recognized filename still gives a result with version=None.
+    If ``--version`` exits 0 without reporting a readable version, a recognized
+    tool still gives a result with ``version=None``.
 
     Raises FileNotFoundError if the executable doesn't exist, PermissionError
-    if it isn't executable, and ValueError if it can't be recognized.
+    if it isn't executable, OSError or subprocess.SubprocessError if
+    ``--version`` cannot start, exits with a nonzero status, or times out, and
+    ValueError if the executable can't be recognized.
     """
     path = absolute_path(Path(executable))
     if not path.is_file():
@@ -464,17 +464,8 @@ def identify(executable: _StrPath) -> CondaExecutable:
         flavor = _flavor_from_output(output, flavor)
         if flavor is not None:
             version = _parse_version(output, flavor)
-    except (
-        subprocess.SubprocessError,
-        OSError,
-        InvalidVersion,
-        UnicodeDecodeError,
-    ) as error:
-        if flavor is None:
-            raise ValueError(
-                f"{executable} is not a recognized conda executable "
-                f"({_probe_failure_reason(error)})"
-            ) from error
+    except (InvalidVersion, UnicodeDecodeError):
+        pass
     if flavor is None:
         raise ValueError(f"{executable} is not a recognized conda executable")
     return CondaExecutable(path, flavor, version)
