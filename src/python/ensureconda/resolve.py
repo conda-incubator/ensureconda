@@ -41,7 +41,14 @@ def is_exe(fpath: Optional[Path]) -> bool:
 
 def absolute_path(path: Path) -> Path:
     try:
-        return path.absolute()
+        result = path.absolute()
+        if not result.is_absolute() and result.drive:
+            # Python < 3.12 WindowsPath.absolute() leaves drive-relative paths
+            # ("C:conda.exe") relative.
+            return type(result)(os.path.abspath(result.drive)).joinpath(
+                *result.parts[1:]
+            )
+        return result
     except FileNotFoundError:
         # A removed working directory has no absolute name, but ../tool can
         # still name a file in its parent.

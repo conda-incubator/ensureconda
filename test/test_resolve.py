@@ -2,7 +2,7 @@ import os
 import platform
 import sys
 import sysconfig
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from test.test_info import executable_file
 from typing import List, Optional
 
@@ -221,6 +221,33 @@ def test_unset_pathext_uses_default_extensions(
         "conda.CMD",
     ]
     assert resolve.which_no_shims("conda") == str(executable)
+
+
+def test_windows_drive_relative_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FakePy38DriveRelPath(PureWindowsPath):
+        def absolute(self) -> "_FakePy38DriveRelPath":
+            return self
+
+    monkeypatch.setattr(
+        os.path,
+        "abspath",
+        lambda p: r"C:\Users\alice\work" if p == "C:" else os.fspath(p),
+    )
+    anchored = resolve.absolute_path(
+        _FakePy38DriveRelPath(r"C:sub\..\conda.exe")  # type: ignore[arg-type]
+    )
+    assert anchored.is_absolute()
+    assert str(anchored) == r"C:\Users\alice\work\sub\..\conda.exe"
+
+    if sys.platform == "win32":
+        monkeypatch.undo()
+        monkeypatch.chdir(tmp_path)
+        drive = os.path.splitdrive(str(tmp_path))[0]
+        native = resolve.absolute_path(Path(rf"{drive}sub\..\conda.exe"))
+        assert native.is_absolute()
+        assert native == tmp_path / "sub" / ".." / "conda.exe"
 
 
 def test_trailing_pathext_separator_ignores_extensionless_file(
