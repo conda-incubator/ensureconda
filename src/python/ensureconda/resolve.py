@@ -5,16 +5,25 @@ import shutil
 import sys
 import sysconfig
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator, Optional, TypeVar
+from typing import TYPE_CHECKING, Iterator, List, Optional, TypeVar, Union
 
 import appdirs
+
+if TYPE_CHECKING or sys.version_info >= (3, 9):
+    _StrPath = Union[str, os.PathLike[str]]
+else:
+    # PathLike is not subscriptable at runtime on Python 3.8.
+    _StrPath = Union[str, os.PathLike]
+
+
+def _windows_pathext() -> List[str]:
+    exts = [ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext]
+    return exts or [".COM", ".EXE", ".BAT", ".CMD"]
 
 
 def ext_candidates(fpath: str) -> Iterator[str]:
     if is_windows:
-        exts = [ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext]
-        if not exts:
-            exts = [".COM", ".EXE", ".BAT", ".CMD"]
+        exts = _windows_pathext()
         if any(fpath.lower().endswith(ext.lower()) for ext in exts):
             yield fpath
             return
