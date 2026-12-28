@@ -864,71 +864,108 @@ def test_identify_rejects_unrecognized_executables(
         identify(python)
 
 
+@pytest.mark.parametrize("name", ["micromamba", "conda", "wrapper"])
 @pytest.mark.parametrize(
-    "failure,reason",
+    "failure",
     [
-        (
-            subprocess.CalledProcessError(7, "wrapper"),
-            "`--version` exited with status 7",
-        ),
-        (
-            subprocess.TimeoutExpired("wrapper", 59.999),
-            "`--version` timed out after 60 seconds",
-        ),
+        subprocess.CalledProcessError(7, ["solver", "--version"]),
+        subprocess.TimeoutExpired(["solver", "--version"], 60),
+        OSError(8, "Exec format error"),
+    ],
+    ids=["nonzero-exit", "timeout", "exec-error"],
+)
+def test_identify_reraises_probe_execution_failures(
+    name: str,
+    failure: Exception,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_messages: Callable[[], str],
+) -> None:
+    executable = executable_file(tmp_path / name)
+    monkeypatch.setattr(
+        determine_versions, "_check_version_output", Mock(side_effect=failure)
+    )
+
+    with pytest.raises(type(failure)) as error:
+        identify(executable)
+    assert error.value is failure
+    assert log_messages() == ""
+
+
+@pytest.mark.parametrize(
+    "name, output, flavor",
+    [
+        ("conda", b"conda 0.0.0.dev0+placeholder\n", "conda"),
+        ("wrapper", b"conda 0.0.0.dev0+placeholder\n", "conda"),
+        ("wrapper", b"conda garbage\n", "conda"),
+        ("micromamba", b"garbage\n", "micromamba"),
+        ("micromamba", b"\xff", "micromamba"),
+    ],
+    ids=[
+        "dev-conda",
+        "dev-wrapper",
+        "invalid-version-wrapper",
+        "invalid-version",
+        "undecodable-output",
     ],
 )
-def test_identify_explains_why_a_wrapper_could_not_be_recognized(
-    failure: subprocess.SubprocessError,
-    reason: str,
+def test_identify_accepts_successful_probe_with_unknown_version(
+    name: str,
+    output: bytes,
+    flavor: Flavor,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_messages: Callable[[], str],
+) -> None:
+    executable = executable_file(tmp_path / name)
+    monkeypatch.setattr(
+        determine_versions, "_check_version_output", lambda *a, **kw: output
+    )
+
+    assert identify(executable) == CondaExecutable(executable, flavor, None)
+    assert log_messages() == ""
+
+
+@pytest.mark.parametrize("output", [b"usage: wrapper\n", b"\xff"])
+def test_identify_still_rejects_unrecognized_successful_output(
+    output: bytes,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wrapper = executable_file(tmp_path / "wrapper")
     monkeypatch.setattr(
-        determine_versions, "_check_version_output", Mock(side_effect=failure)
+        determine_versions, "_check_version_output", lambda *a, **kw: output
     )
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match="not a recognized conda executable"):
         identify(wrapper)
-    assert (
-        str(error.value) == f"{wrapper} is not a recognized conda executable ({reason})"
-    )
-    assert error.value.__cause__ is failure
 
 
-@pytest.mark.parametrize(
-    "probe_result",
-    [
-        subprocess.CalledProcessError(1, ["micromamba", "--version"]),
-        subprocess.TimeoutExpired(["micromamba", "--version"], 60),
-        OSError(8, "Exec format error"),
-        b"garbage",
-        b"\xff",
-    ],
-    ids=[
-        "nonzero-exit",
-        "timeout",
-        "exec-error",
-        "invalid-version",
-        "undecodable-output",
-    ],
-)
-def test_identify_still_reports_unknown_version_after_probe_failure(
-    probe_result: Union[Exception, bytes],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    log_messages: Callable[[], str],
-) -> None:
-    def broken_version(*args: object, **kwargs: object) -> bytes:
-        if isinstance(probe_result, Exception):
-            raise probe_result
-        return probe_result
+def test_identify_real_subprocess_failures(tmp_path: Path) -> None:
+    windows = sys.platform == "win32"
+    suffix = ".bat" if windows else ""
+    header = "@echo off" if windows else "#!/bin/sh"
 
-    executable = executable_file(tmp_path / "micromamba")
-    monkeypatch.setattr(determine_versions, "_check_version_output", broken_version)
+    failing = executable_file(tmp_path / "failing" / f"conda{suffix}")
+    failing.write_text(f"{header}\nexit /b 3\n" if windows else f"{header}\nexit 3\n")
+    with pytest.raises(subprocess.CalledProcessError) as called_error:
+        identify(failing)
+    assert called_error.value.returncode == 3
 
-    assert identify(executable) == CondaExecutable(executable, "micromamba", None)
-    assert log_messages() == ""
+    dev = executable_file(tmp_path / "dev" / f"conda{suffix}")
+    dev.write_text(f"{header}\necho conda 0.0.0.dev0+placeholder\n")
+    assert identify(dev) == CondaExecutable(dev, "conda", None)
+
+    if windows:
+        invalid_exe = executable_file(tmp_path / "broken" / "conda.exe")
+        invalid_exe.write_text("not a PE binary\n")
+        with pytest.raises(OSError):
+            identify(invalid_exe)
+    else:
+        broken_shebang = executable_file(tmp_path / "broken" / "conda")
+        broken_shebang.write_text(f"#!{tmp_path / 'missing-interpreter'}\n")
+        with pytest.raises(FileNotFoundError):
+            identify(broken_shebang)
 
 
 def test_identify_rejects_missing_and_unexecutable_files(

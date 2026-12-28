@@ -297,7 +297,7 @@ class CondaExecutable:
 
     path: Path
     flavor: Flavor
-    # None when unmeasured, or when `--version` fails or has no known version.
+    # None when unmeasured or when a successful probe reports no known version.
     version: Optional[Version]
 
     def to_json(self) -> Dict[str, Optional[str]]:

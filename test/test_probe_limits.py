@@ -6,7 +6,7 @@ from typing import Callable, Optional, Tuple
 
 import pytest
 
-from ensureconda import CondaExecutable, determine_versions, ensure, identify
+from ensureconda import determine_versions, ensure, identify
 
 
 def conda_launcher(directory: Path, body: str) -> Path:
@@ -98,7 +98,8 @@ def test_timeout_returns_while_launcher_child_holds_stdout(
 
     monkeypatch.setattr(subprocess.Popen, "communicate", communicate_when_ready)
     try:
-        assert identify(launcher) == CondaExecutable(launcher, "conda", None)
+        with pytest.raises(subprocess.TimeoutExpired):
+            identify(launcher)
         assert waiting.exists()
     finally:
         (tmp_path / "release").touch()
