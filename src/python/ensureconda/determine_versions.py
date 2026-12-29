@@ -286,6 +286,9 @@ _VersionConstraint = Optional[Union[Version, SpecifierSet]]
 class CondaExecutable:
     """An executable that ensureconda found, installed, or identified.
 
+    ``bundled_conda_version`` records the underlying conda version reported by
+    mamba 1 when probed, and is ``None`` otherwise.
+
     Read the fields by name. Later releases may add fields.
     """
 
@@ -293,6 +296,7 @@ class CondaExecutable:
     flavor: Flavor
     # None when unmeasured or when a successful probe reports no known version.
     version: Optional[Version]
+    bundled_conda_version: Optional[Version] = None
 
     def to_json(self) -> Dict[str, Optional[str]]:
         """Return a JSON-serializable dict, as printed by ``ensureconda --json``."""
@@ -354,6 +358,24 @@ def _parse_version(output: str, flavor: Flavor) -> Optional[Version]:
     return version
 
 
+def _parse_bundled_conda_version(
+    output: str, flavor: Optional[Flavor]
+) -> Optional[Version]:
+    if flavor != "mamba":
+        return None
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == "conda":
+            try:
+                version = Version(fields[1])
+            except ValueError:
+                return None
+            if Version(version.base_version) == _LEGACY_UNKNOWN_VERSION:
+                return None
+            return version
+    return None
+
+
 class _UnexpectedFlavor(ValueError):
     def __init__(self, expected: Flavor, actual: Flavor) -> None:
         super().__init__(f"expected {expected}, but the executable reports {actual}")
@@ -370,6 +392,9 @@ def _probe_version(
     if actual is not None and actual != flavor:
         raise _UnexpectedFlavor(flavor, actual)
     return _parse_version(output, flavor)
+
+
+_DEFAULT_PROBE_VERSION = _probe_version
 
 
 def _requests_prerelease(constraint: SpecifierSet) -> bool:
@@ -494,15 +519,23 @@ def check_executable(
     named_flavor = _flavor_from_name(path) if from_env or flavor == "conda" else flavor
     candidate_flavor = named_flavor
     version = None
+    bundled_conda_version = None
     constrained = has_version_constraint(constraint)
     if constrained or probe_version:
         try:
-            if from_env or flavor == "conda":
+            if (
+                from_env
+                or flavor == "conda"
+                or _probe_version is _DEFAULT_PROBE_VERSION
+            ):
                 output = _version_output(path, observations)
                 candidate_flavor = _flavor_from_output(output, candidate_flavor)
                 if candidate_flavor is not None and _matches_target_flavor(
                     candidate_flavor, flavor, constraint
                 ):
+                    bundled_conda_version = _parse_bundled_conda_version(
+                        output, candidate_flavor
+                    )
                     version = _parse_version(output, candidate_flavor)
             else:
                 version = _probe_version(path, flavor, observations)
@@ -555,4 +588,9 @@ def check_executable(
                 match.rejection_text(constraint),
             )
         return None
-    return CondaExecutable(path, candidate_flavor or flavor, version)
+    return CondaExecutable(
+        path,
+        candidate_flavor or flavor,
+        version,
+        bundled_conda_version=bundled_conda_version,
+    )

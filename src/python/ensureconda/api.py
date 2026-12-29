@@ -25,6 +25,7 @@ from ensureconda.determine_versions import (
     _flavor_from_name,
     _flavor_from_output,
     _Observations,
+    _parse_bundled_conda_version,
     _parse_version,
     _StrPath,
     _version_output,
@@ -482,13 +483,17 @@ def identify(executable: _StrPath) -> CondaExecutable:
         raise PermissionError(errno.EACCES, "Not an executable file", str(executable))
     flavor = _flavor_from_name(path)
     version = None
+    bundled_conda_version = None
     try:
         output = _version_output(path, None)
         flavor = _flavor_from_output(output, flavor)
         if flavor is not None:
+            bundled_conda_version = _parse_bundled_conda_version(output, flavor)
             version = _parse_version(output, flavor)
     except (InvalidVersion, UnicodeDecodeError):
         pass
     if flavor is None:
         raise ValueError(f"{executable} is not a recognized conda executable")
-    return CondaExecutable(path, flavor, version)
+    return CondaExecutable(
+        path, flavor, version, bundled_conda_version=bundled_conda_version
+    )

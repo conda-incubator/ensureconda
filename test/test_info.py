@@ -167,7 +167,12 @@ def test_identify(
     executable = executable_file(tmp_path / path)
     calls = fake_version_outputs(monkeypatch, {executable.name: output})
 
-    assert identify(executable) == CondaExecutable(executable, flavor, Version(version))
+    bundled = (
+        Version("24.11.3") if flavor == "mamba" and "conda 24.11.3" in output else None
+    )
+    assert identify(executable) == CondaExecutable(
+        executable, flavor, Version(version), bundled_conda_version=bundled
+    )
     assert calls == [executable.name]
 
 
@@ -181,7 +186,80 @@ def test_malformed_first_mamba_version_still_identifies_mamba(
 ) -> None:
     path = executable_file(tmp_path / name)
     fake_version_outputs(monkeypatch, {name: output})
-    assert identify(path) == CondaExecutable(path, "mamba", None)
+    assert identify(path) == CondaExecutable(
+        path, "mamba", None, bundled_conda_version=Version("24.11.3")
+    )
+
+
+@pytest.mark.parametrize(
+    "output, expected_version, expected_bundled",
+    [
+        ("mamba 1.5.3\nconda 23.11.0\n", Version("1.5.3"), Version("23.11.0")),
+        (
+            "mamba 1.5.3\nconda_standalone 23.11.0\nconda 22.1\n",
+            Version("1.5.3"),
+            Version("22.1"),
+        ),
+        ("2.10.0\n", Version("2.10.0"), None),
+        ("conda wrapper 2\nmamba 2.10.0\n", Version("2.10.0"), None),
+        ("mamba 1.5.12\nconda 0.0.0.dev0+placeholder\n", Version("1.5.12"), None),
+        ("mamba 1.5.12\nconda garbage\n", Version("1.5.12"), None),
+        (f"mamba 1.5.3\nconda {'9' * 4500}\n", Version("1.5.3"), None),
+        ("mamba garbage\nconda 23.11.0\n", None, Version("23.11.0")),
+    ],
+    ids=[
+        "mamba1-with-conda",
+        "mamba1-ignores-conda-standalone",
+        "mamba2-bare",
+        "mamba2-with-conda-banner",
+        "mamba1-placeholder-conda",
+        "mamba1-malformed-conda",
+        "mamba1-overlong-conda-digits",
+        "mamba1-malformed-mamba",
+    ],
+)
+def test_mamba_bundled_conda_version(
+    output: str,
+    expected_version: Optional[Version],
+    expected_bundled: Optional[Version],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "mamba.exe" if sys.platform == "win32" else "mamba"
+    mamba = executable_file(tmp_path / "bin" / name)
+    monkeypatch.delenv("CONDA_EXE", raising=False)
+    monkeypatch.delenv("MAMBA_EXE", raising=False)
+    monkeypatch.setenv("ENSURECONDA_DATA_DIR", str(tmp_path / "empty"))
+    monkeypatch.setenv("PATH", str(mamba.parent))
+    monkeypatch.setenv("PATHEXT", ".exe")
+    calls = fake_version_outputs(monkeypatch, {name: output})
+
+    expected = CondaExecutable(
+        mamba,
+        "mamba",
+        expected_version,
+        bundled_conda_version=expected_bundled,
+    )
+    assert identify(mamba) == expected
+    assert calls == [name]
+    assert expected.to_json() == {
+        "path": str(mamba),
+        "flavor": "mamba",
+        "version": None if expected_version is None else str(expected_version),
+    }
+
+    calls.clear()
+    assert ensure(["mamba"], install="never") == expected
+    assert calls == [name]
+
+    calls.clear()
+    assert ensure(["mamba"], install="never", probe_version=False) == CondaExecutable(
+        mamba, "mamba", None
+    )
+    assert calls == []
+    assert ensure(
+        ["mamba>=99", "mamba"], install="never", probe_version=False
+    ) == CondaExecutable(mamba, "mamba", None)
 
 
 @pytest.fixture
@@ -252,7 +330,12 @@ def test_conda_name_with_mamba_in_its_output(
     calls = fake_version_outputs(
         monkeypatch, {alias.name: output, other.name: "conda 25.1"}
     )
-    expected = CondaExecutable(alias, flavor, Version(version))
+    expected = CondaExecutable(
+        alias,
+        flavor,
+        Version(version),
+        bundled_conda_version=Version("24.11.3") if flavor == "mamba" else None,
+    )
 
     assert identify(alias) == expected
     assert calls == [alias.name]
@@ -290,7 +373,16 @@ def test_conda_target_requires_a_conda_family_override(
     executable = set_conda_exe(name)
     calls = fake_version_outputs(monkeypatch, {name: output})
 
-    info = CondaExecutable(executable, flavor, Version(version))
+    info = CondaExecutable(
+        executable,
+        flavor,
+        Version(version),
+        bundled_conda_version=(
+            Version("24.11.3")
+            if flavor == "mamba" and "conda 24.11.3" in output
+            else None
+        ),
+    )
     assert identify(executable) == info
     calls.clear()
     in_family = flavor in ("conda", "conda_standalone")
@@ -456,7 +548,14 @@ def test_other_targets_check_conda_exe_as_the_requested_tool(
     calls = fake_version_outputs(monkeypatch, {name: output})
 
     assert ensure([f"{flavor}=={version}"], install="never") == CondaExecutable(
-        override, flavor, Version(version)
+        override,
+        flavor,
+        Version(version),
+        bundled_conda_version=(
+            Version("24.11.3")
+            if flavor == "mamba" and "conda 24.11.3" in output
+            else None
+        ),
     )
     assert calls == [name]
     calls.clear()
