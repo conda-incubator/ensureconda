@@ -183,6 +183,11 @@ class UnsupportedPlatformError(RuntimeError):
 
 
 def platform_subdir() -> str:
+    """Return the conda platform subdir for this Python environment.
+
+    Raises UnsupportedPlatformError if no conda subdir is known for the
+    platform.
+    """
     import struct
 
     bits = 8 * struct.calcsize("P")

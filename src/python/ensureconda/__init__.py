@@ -1,10 +1,28 @@
-from .api import CondaExecutable, ensure, ensureconda, identify, which
+from .api import (
+    CondaExecutable,
+    DownloadedExecutableError,
+    Flavor,
+    InstallPolicy,
+    NotPublishedError,
+    UnsupportedPlatformError,
+    ensure,
+    ensureconda,
+    identify,
+    platform_subdir,
+    which,
+)
 
 __all__ = [
     "CondaExecutable",
+    "DownloadedExecutableError",
+    "Flavor",
+    "InstallPolicy",
+    "NotPublishedError",
+    "UnsupportedPlatformError",
     "ensure",
     "ensureconda",
     "identify",
+    "platform_subdir",
     "which",
     "__version__",
 ]
