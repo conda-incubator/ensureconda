@@ -41,15 +41,12 @@ from ensureconda.determine_versions import (
     determine_micromamba_version as determine_micromamba_version,
 )
 from ensureconda.determine_versions import has_version_constraint, requirement_text
-from ensureconda.installer import (
-    DownloadedExecutableError,
-    NoCompatibleVersionError,
-    NotPublishedError,
-    install_conda_exe,
-    install_micromamba,
-)
+from ensureconda.installer import DownloadedExecutableError as DownloadedExecutableError
+from ensureconda.installer import NoCompatibleVersionError
+from ensureconda.installer import NotPublishedError as NotPublishedError
+from ensureconda.installer import install_conda_exe, install_micromamba
+from ensureconda.resolve import UnsupportedPlatformError as UnsupportedPlatformError
 from ensureconda.resolve import (
-    UnsupportedPlatformError,
     _executable_from_env,
     _is_bare_command_name,
     _is_directory_spelling,
@@ -58,8 +55,8 @@ from ensureconda.resolve import (
     conda_standalone_executables,
     mamba_executables,
     micromamba_executables,
-    platform_subdir,
 )
+from ensureconda.resolve import platform_subdir as platform_subdir
 from ensureconda.resolve import which as which
 
 logger = logging.getLogger(__name__)
@@ -222,7 +219,8 @@ def ensure(
     Select the newest package satisfying the constraint before downloading.
     Micromamba uses the latest redirect first, then release metadata if needed.
     A target with no matching published version permits later targets, including
-    less restrictive requirements for the same tool.
+    less restrictive requirements for the same tool. An unpublished installable
+    tool may raise NotPublishedError once fallback options are exhausted.
 
     Validate downloaded executables before replacing the cached copy, even in
     force mode. A download that fails this check keeps the old cache and is
