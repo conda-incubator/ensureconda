@@ -100,6 +100,7 @@ if result is not None:
 ensureconda.ensure(["micromamba>=2,<3", "conda>=24"])
 ensureconda.ensure(["conda", "micromamba"], install="never")
 ensureconda.identify("/opt/conda/bin/conda")  # Describe a given executable
+ensureconda.which("conda")  # Resolve a command name or path without probing --version
 
 # The old API still returns only a path, or None.
 ensureconda.ensureconda(micromamba=False, min_conda_version=None)

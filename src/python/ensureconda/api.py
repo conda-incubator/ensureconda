@@ -58,6 +58,7 @@ from ensureconda.resolve import (
     micromamba_executables,
     platform_subdir,
 )
+from ensureconda.resolve import which as which
 
 logger = logging.getLogger(__name__)
 

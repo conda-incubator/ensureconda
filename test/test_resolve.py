@@ -202,8 +202,95 @@ def test_path_lookup_skips_pyenv_shims(
     binary = executable_file(tmp_path / "bin" / name)
     monkeypatch.setenv("PATH", os.pathsep.join([str(shim.parent), str(binary.parent)]))
     assert resolve.which_no_shims(name) == str(binary)
+    assert api.which(name) == binary
     # An explicitly supplied path already identifies the caller's executable.
     assert resolve.which_no_shims(str(shim)) == str(shim)
+    assert api.which(shim) == shim
+
+
+def test_which_resolves_bare_names_on_path_and_rejects_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suffix = ".exe" if sys.platform == "win32" else ""
+    cwd_file = executable_file(tmp_path / f"mm{suffix}")
+    path_file = executable_file(tmp_path / "bin" / f"mm{suffix}")
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setenv("PATH", "")
+    assert api.which("mm") is None
+    assert api.which("." + os.sep + cwd_file.name) == cwd_file
+
+    monkeypatch.setenv("PATH", str(path_file.parent))
+    assert api.which("mm") == path_file
+    assert api.which("missing-mm") is None
+
+    # Directory spellings never match, even if ..EXE exists on Windows.
+    executable_file(tmp_path / "..EXE")
+    executable_file(tmp_path / "...EXE")
+    for directory_spelling in [
+        "",
+        ".",
+        "..",
+        "." + os.sep + ".",
+        str(tmp_path),
+        str(tmp_path) + os.sep,
+        f"{cwd_file.name}/",
+        f"{cwd_file.name}/.",
+        f".{os.sep}{cwd_file.name}/",
+        f"{path_file}/",
+    ]:
+        assert api.which(directory_spelling) is None
+
+
+def test_which_windows_explicit_path_prefers_pathext_over_extensionless_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(resolve, "is_windows", True)
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    monkeypatch.setenv("PATH", str(tmp_path / "on-path"))
+
+    condabin = tmp_path / "condabin"
+    bat = executable_file(condabin / "conda.BAT")
+    assert api.which(condabin / "conda") == bat
+
+    # A sibling file without extension (such as a POSIX shell script) loses to PATHEXT.
+    scripts = tmp_path / "Scripts"
+    executable_file(scripts / "conda")
+    exe = executable_file(scripts / "conda.EXE")
+    assert api.which(scripts / "conda") == exe
+
+    # A version dot is not an extension: PATHEXT still wins over a sibling bare file.
+    version_dir = tmp_path / "versioned"
+    executable_file(version_dir / "conda-24.1")
+    version_bat = executable_file(version_dir / "conda-24.1.BAT")
+    assert api.which(version_dir / "conda-24.1") == version_bat
+    monkeypatch.setenv("PATH", str(version_dir))
+    assert api.which("conda-24.1") == version_bat
+
+    # When no PATHEXT match exists alongside an explicit path (whether
+    # extensionless or carrying an extension absent from PATHEXT), explicit
+    # lookup falls back to the path as written.
+    bare_only_dir = tmp_path / "bare-only"
+    bare_only = executable_file(bare_only_dir / "conda")
+    assert api.which(bare_only_dir / "conda") == bare_only
+
+    monkeypatch.setenv("PATHEXT", ".BAT;.CMD")
+    custom_ext_dir = tmp_path / "custom-ext"
+    explicit_exe = executable_file(custom_ext_dir / "conda.exe")
+    assert api.which(custom_ext_dir / "conda.exe") == explicit_exe
+
+    # Windows backslash and drive-relative spellings use ntpath semantics even
+    # when simulated on POSIX.
+    assert resolve._is_directory_spelling("conda\\")
+    assert not resolve._is_bare_command_name(r"condabin\conda")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+    monkeypatch.setenv("PATH", str(tmp_path / "on-path"))
+    executable_file(tmp_path / "on-path" / "conda.EXE")
+    if sys.platform != "win32":
+        executable_file(tmp_path / "on-path" / "C:conda.EXE")
+    assert api.which("C:conda.EXE") is None
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows executable extensions")
@@ -248,6 +335,11 @@ def test_windows_drive_relative_absolute_path(
         native = resolve.absolute_path(Path(rf"{drive}sub\..\conda.exe"))
         assert native.is_absolute()
         assert native == tmp_path / "sub" / ".." / "conda.exe"
+        local_exe = executable_file(tmp_path / "conda.exe")
+        found = api.which(f"{drive}conda.exe")
+        assert found is not None
+        assert found.is_absolute()
+        assert found == local_exe
 
 
 def test_trailing_pathext_separator_ignores_extensionless_file(

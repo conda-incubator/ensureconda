@@ -1,6 +1,13 @@
-from .api import CondaExecutable, ensure, ensureconda, identify
+from .api import CondaExecutable, ensure, ensureconda, identify, which
 
-__all__ = ["CondaExecutable", "ensure", "ensureconda", "identify", "__version__"]
+__all__ = [
+    "CondaExecutable",
+    "ensure",
+    "ensureconda",
+    "identify",
+    "which",
+    "__version__",
+]
 
 try:
     from ._version import version as __version__

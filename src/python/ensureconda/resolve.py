@@ -1,7 +1,7 @@
+import ntpath
 import os
 import pathlib
 import platform
-import shutil
 import sys
 import sysconfig
 from pathlib import Path
@@ -55,6 +55,40 @@ def absolute_path(path: Path) -> Path:
         return path
 
 
+def _is_directory_spelling(name: str) -> bool:
+    path_mod = ntpath if is_windows else os.path
+    return path_mod.basename(name) in ("", path_mod.curdir, path_mod.pardir)
+
+
+def _is_bare_command_name(name: str) -> bool:
+    path_mod = ntpath if is_windows else os.path
+    return not _is_directory_spelling(name) and not path_mod.dirname(name)
+
+
+def _explicit_path_candidates(fpath: str) -> Iterator[str]:
+    if is_windows:
+        yield from ext_candidates(fpath)
+    yield fpath
+
+
+def which(executable: _StrPath) -> Optional[Path]:
+    """Resolve a command name on PATH or an executable path.
+
+    A bare command name (with no directory separator or Windows drive) is
+    searched across the entries of PATH, skipping pyenv shim directories and
+    without implicitly adding the working directory. A path with a directory
+    is checked directly, also trying PATHEXT extensions on Windows. Return an
+    absolute Path whenever the working directory can be named, or None if no
+    matching executable file exists.
+
+    Note that ``pathlib.Path("./conda")`` normalizes to ``Path("conda")`` at
+    construction time; pass an unnormalized ``str`` to preserve a leading
+    ``./`` relative path.
+    """
+    found = which_no_shims(os.fspath(executable))
+    return None if found is None else Path(found)
+
+
 def which_no_shims(executable: str) -> Optional[str]:
     """Ensure that environment manager tools like pyenv don't break us
 
@@ -68,10 +102,14 @@ def which_no_shims(executable: str) -> Optional[str]:
 
 
 def _path_matches(executable: str) -> Iterator[str]:
-    if os.path.dirname(executable):
-        match = shutil.which(executable)
-        if match is not None:
-            yield match
+    if _is_directory_spelling(executable):
+        return
+    if not _is_bare_command_name(executable):
+        for candidate in _explicit_path_candidates(executable):
+            path = absolute_path(Path(candidate))
+            if is_exe(path):
+                yield str(path)
+                return
         return
     search_path = os.environ.get("PATH")
     if not search_path:

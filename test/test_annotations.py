@@ -11,6 +11,7 @@ from ensureconda import api, installer
         api.ensure,
         api.ensureconda,
         api.identify,
+        api.which,
         api.determine_conda_version,
         api.determine_mamba_version,
         api.determine_micromamba_version,
