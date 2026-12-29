@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -981,6 +982,74 @@ def test_identify_rejects_missing_and_unexecutable_files(
         with pytest.raises(PermissionError):
             identify(conda)
     assert calls == []
+
+
+def test_identify_resolves_commands_on_path_and_windows_pathext(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = sys.platform == "win32"
+    suffix = ".bat" if windows else ""
+    header = "@echo off" if windows else "#!/bin/sh"
+
+    cwd_mm = executable_file(tmp_path / f"mm{suffix}")
+    cwd_mm.write_text(f"{header}\necho conda 24.1.0\n")
+    path_mm = executable_file(tmp_path / "bin" / f"mm{suffix}")
+    path_mm.write_text(f"{header}\necho 2.9.0\n")
+    cwd_only = executable_file(tmp_path / f"local-only{suffix}")
+    cwd_only.write_text(f"{header}\nexit 1\n")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(path_mm.parent))
+    if windows:
+        monkeypatch.setenv("PATHEXT", ".EXE;.BAT")
+
+    found_on_path = identify("mm")
+    assert os.path.normcase(str(found_on_path.path)) == os.path.normcase(str(path_mm))
+    assert (found_on_path.flavor, found_on_path.version) == (
+        "micromamba",
+        Version("2.9.0"),
+    )
+
+    found_in_cwd = identify(f".{os.sep}mm")
+    assert os.path.normcase(str(found_in_cwd.path)) == os.path.normcase(str(cwd_mm))
+    assert (found_in_cwd.flavor, found_in_cwd.version) == (
+        "conda",
+        Version("24.1.0"),
+    )
+
+    # Path("./mm") normalizes to Path("mm") at construction time, so it searches PATH.
+    assert os.path.normcase(str(identify(Path("./mm")).path)) == os.path.normcase(
+        str(path_mm)
+    )
+
+    with pytest.raises(FileNotFoundError, match="No such executable on PATH"):
+        identify("local-only")
+    for directory_arg in [
+        "",
+        ".",
+        "..",
+        str(tmp_path),
+        f"{cwd_mm.name}/",
+        f"{cwd_mm.name}/.",
+        f".{os.sep}{cwd_mm.name}/",
+        f"{path_mm}/",
+    ]:
+        calls = fake_version_outputs(monkeypatch, {})
+        with pytest.raises(FileNotFoundError):
+            identify(directory_arg)
+        assert calls == []
+
+    # Simulated Windows explicit path without extension prefers PATHEXT over bare file.
+    monkeypatch.setattr("ensureconda.resolve.is_windows", True)
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".EXE;.BAT")
+    condabin = tmp_path / "condabin"
+    executable_file(condabin / "conda")
+    conda_bat = executable_file(condabin / "conda.BAT")
+    fake_version_outputs(monkeypatch, {"conda.BAT": "conda 26.5.2\n"})
+    assert identify(condabin / "conda") == CondaExecutable(
+        conda_bat, "conda", Version("26.5.2")
+    )
 
 
 @pytest.mark.usefixtures("only_micromamba")

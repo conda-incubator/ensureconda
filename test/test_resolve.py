@@ -84,7 +84,7 @@ def test_relative_discovery_probes_and_returns_the_same_file(
     assert found == api.CondaExecutable(
         tmp_path / expected / name, "conda", Version(version)
     )
-    assert api.identify(Path(name)) == api.CondaExecutable(
+    assert api.identify("." + os.sep + name) == api.CondaExecutable(
         tmp_path / name, "conda", Version("25.1.0")
     )
     monkeypatch.chdir(tmp_path.parent)
