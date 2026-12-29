@@ -240,6 +240,8 @@ def test_which_resolves_bare_names_on_path_and_rejects_directories(
         f"{path_file}/",
     ]:
         assert api.which(directory_spelling) is None
+        monkeypatch.setenv("CONDA_EXE", directory_spelling)
+        assert resolve._executable_from_env("CONDA_EXE") is None
 
 
 def test_which_windows_explicit_path_prefers_pathext_over_extensionless_file(
@@ -254,12 +256,16 @@ def test_which_windows_explicit_path_prefers_pathext_over_extensionless_file(
     condabin = tmp_path / "condabin"
     bat = executable_file(condabin / "conda.BAT")
     assert api.which(condabin / "conda") == bat
+    monkeypatch.setenv("CONDA_EXE", str(condabin / "conda"))
+    assert resolve._executable_from_env("CONDA_EXE") == bat
 
     # A sibling file without extension (such as a POSIX shell script) loses to PATHEXT.
     scripts = tmp_path / "Scripts"
     executable_file(scripts / "conda")
     exe = executable_file(scripts / "conda.EXE")
     assert api.which(scripts / "conda") == exe
+    monkeypatch.setenv("CONDA_EXE", str(scripts / "conda"))
+    assert resolve._executable_from_env("CONDA_EXE") == exe
 
     # A version dot is not an extension: PATHEXT still wins over a sibling bare file.
     version_dir = tmp_path / "versioned"

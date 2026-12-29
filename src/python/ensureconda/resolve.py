@@ -146,14 +146,7 @@ def resolve_executable(exe_name: str) -> Iterator[Path]:
 
 def _executable_from_env(variable: str) -> Optional[Path]:
     value = os.environ.get(variable)
-    # Path("./conda") loses the distinction between a path and a command name.
-    if value and not os.path.dirname(value):
-        value = which_no_shims(value)
-    if value:
-        path = absolute_path(Path(value))
-        if is_exe(path):
-            return path
-    return None
+    return which(value) if value else None
 
 
 def conda_executables() -> Iterator[Path]:
