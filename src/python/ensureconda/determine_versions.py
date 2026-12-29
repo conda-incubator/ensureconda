@@ -3,14 +3,12 @@
 import logging
 import os
 import subprocess
-import sys
 import tempfile
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING,
     Callable,
     Dict,
     Literal,
@@ -24,15 +22,11 @@ from typing import (
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from ensureconda.resolve import _StrPath as _StrPath
+
 logger = logging.getLogger(__name__)
 
 _VERSION_TIMEOUT = 60
-
-if TYPE_CHECKING or sys.version_info >= (3, 9):
-    _StrPath = Union[str, os.PathLike[str]]
-else:
-    # PathLike is not subscriptable at runtime on Python 3.8.
-    _StrPath = Union[str, os.PathLike]
 
 
 # The old version helpers use 0.0.0 as a sentinel for unrecognized output.

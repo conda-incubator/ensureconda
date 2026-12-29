@@ -51,6 +51,8 @@ from ensureconda.installer import (
 from ensureconda.resolve import (
     UnsupportedPlatformError,
     _executable_from_env,
+    _is_bare_command_name,
+    _is_directory_spelling,
     absolute_path,
     conda_executables,
     conda_standalone_executables,
@@ -58,6 +60,7 @@ from ensureconda.resolve import (
     micromamba_executables,
     platform_subdir,
 )
+from ensureconda.resolve import which as which
 
 logger = logging.getLogger(__name__)
 
@@ -434,11 +437,30 @@ def _ensure(
     return None
 
 
+def _resolve_identify_target(executable: _StrPath) -> Path:
+    name = os.fspath(executable)
+    if _is_directory_spelling(name):
+        raise FileNotFoundError(errno.ENOENT, "No such executable", str(executable))
+    resolved = which(name)
+    if resolved is not None:
+        return resolved
+    if _is_bare_command_name(name):
+        raise FileNotFoundError(
+            errno.ENOENT, "No such executable on PATH", str(executable)
+        )
+    return absolute_path(Path(executable))
+
+
 def identify(executable: _StrPath) -> CondaExecutable:
     """Describe a conda, mamba, micromamba, or conda-standalone executable.
 
-    A relative path names a file in the working directory. The result includes
-    its absolute path whenever the working directory can be named.
+    A bare command name is resolved across PATH via which() (skipping pyenv
+    shims and without implicitly adding the working directory); a path with a
+    directory is checked relative to the working directory, also trying
+    PATHEXT extensions on Windows. Note that ``pathlib.Path("./conda")``
+    normalizes to ``Path("conda")`` at construction time; pass a ``str`` to
+    refer to a file in the working directory. The result includes the
+    executable's absolute path whenever the working directory can be named.
 
     A ``mamba <version>`` line identifies mamba 1 even under another name.
     A bare version is shared by mamba 2 and micromamba. A conda version line
@@ -447,12 +469,13 @@ def identify(executable: _StrPath) -> CondaExecutable:
     If ``--version`` exits 0 without reporting a readable version, a recognized
     tool still gives a result with ``version=None``.
 
-    Raises FileNotFoundError if the executable doesn't exist, PermissionError
-    if it isn't executable, OSError or subprocess.SubprocessError if
-    ``--version`` cannot start, exits with a nonzero status, or times out, and
-    ValueError if the executable can't be recognized.
+    Raises FileNotFoundError if the executable doesn't exist or a bare command
+    name isn't found on PATH, PermissionError if an explicit path isn't
+    executable, OSError or subprocess.SubprocessError if ``--version`` cannot
+    start, exits with a nonzero status, or times out, and ValueError if the
+    executable can't be recognized.
     """
-    path = absolute_path(Path(executable))
+    path = _resolve_identify_target(executable)
     if not path.is_file():
         raise FileNotFoundError(errno.ENOENT, "No such executable", str(executable))
     if not os.access(path, os.X_OK):

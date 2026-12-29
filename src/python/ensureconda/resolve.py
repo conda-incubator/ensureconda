@@ -1,20 +1,29 @@
+import ntpath
 import os
 import pathlib
 import platform
-import shutil
 import sys
 import sysconfig
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator, Optional, TypeVar
+from typing import TYPE_CHECKING, Iterator, List, Optional, TypeVar, Union
 
 import appdirs
+
+if TYPE_CHECKING or sys.version_info >= (3, 9):
+    _StrPath = Union[str, os.PathLike[str]]
+else:
+    # PathLike is not subscriptable at runtime on Python 3.8.
+    _StrPath = Union[str, os.PathLike]
+
+
+def _windows_pathext() -> List[str]:
+    exts = [ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext]
+    return exts or [".COM", ".EXE", ".BAT", ".CMD"]
 
 
 def ext_candidates(fpath: str) -> Iterator[str]:
     if is_windows:
-        exts = [ext for ext in os.environ.get("PATHEXT", "").split(os.pathsep) if ext]
-        if not exts:
-            exts = [".COM", ".EXE", ".BAT", ".CMD"]
+        exts = _windows_pathext()
         if any(fpath.lower().endswith(ext.lower()) for ext in exts):
             yield fpath
             return
@@ -32,11 +41,52 @@ def is_exe(fpath: Optional[Path]) -> bool:
 
 def absolute_path(path: Path) -> Path:
     try:
-        return path.absolute()
+        result = path.absolute()
+        if not result.is_absolute() and result.drive:
+            # Python < 3.12 WindowsPath.absolute() leaves drive-relative paths
+            # ("C:conda.exe") relative.
+            return type(result)(os.path.abspath(result.drive)).joinpath(
+                *result.parts[1:]
+            )
+        return result
     except FileNotFoundError:
         # A removed working directory has no absolute name, but ../tool can
         # still name a file in its parent.
         return path
+
+
+def _is_directory_spelling(name: str) -> bool:
+    path_mod = ntpath if is_windows else os.path
+    return path_mod.basename(name) in ("", path_mod.curdir, path_mod.pardir)
+
+
+def _is_bare_command_name(name: str) -> bool:
+    path_mod = ntpath if is_windows else os.path
+    return not _is_directory_spelling(name) and not path_mod.dirname(name)
+
+
+def _explicit_path_candidates(fpath: str) -> Iterator[str]:
+    if is_windows:
+        yield from ext_candidates(fpath)
+    yield fpath
+
+
+def which(executable: _StrPath) -> Optional[Path]:
+    """Resolve a command name on PATH or an executable path.
+
+    A bare command name (with no directory separator or Windows drive) is
+    searched across the entries of PATH, skipping pyenv shim directories and
+    without implicitly adding the working directory. A path with a directory
+    is checked directly, also trying PATHEXT extensions on Windows. Return an
+    absolute Path whenever the working directory can be named, or None if no
+    matching executable file exists.
+
+    Note that ``pathlib.Path("./conda")`` normalizes to ``Path("conda")`` at
+    construction time; pass an unnormalized ``str`` to preserve a leading
+    ``./`` relative path.
+    """
+    found = which_no_shims(os.fspath(executable))
+    return None if found is None else Path(found)
 
 
 def which_no_shims(executable: str) -> Optional[str]:
@@ -52,10 +102,14 @@ def which_no_shims(executable: str) -> Optional[str]:
 
 
 def _path_matches(executable: str) -> Iterator[str]:
-    if os.path.dirname(executable):
-        match = shutil.which(executable)
-        if match is not None:
-            yield match
+    if _is_directory_spelling(executable):
+        return
+    if not _is_bare_command_name(executable):
+        for candidate in _explicit_path_candidates(executable):
+            path = absolute_path(Path(candidate))
+            if is_exe(path):
+                yield str(path)
+                return
         return
     search_path = os.environ.get("PATH")
     if not search_path:
@@ -92,14 +146,7 @@ def resolve_executable(exe_name: str) -> Iterator[Path]:
 
 def _executable_from_env(variable: str) -> Optional[Path]:
     value = os.environ.get(variable)
-    # Path("./conda") loses the distinction between a path and a command name.
-    if value and not os.path.dirname(value):
-        value = which_no_shims(value)
-    if value:
-        path = absolute_path(Path(value))
-        if is_exe(path):
-            return path
-    return None
+    return which(value) if value else None
 
 
 def conda_executables() -> Iterator[Path]:
